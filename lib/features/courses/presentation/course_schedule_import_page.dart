@@ -58,10 +58,13 @@ class _CourseScheduleImportPageState
         : templates
               .where((item) => item.id == semester!.scheduleTemplateId)
               .firstOrNull;
+    final sidePadding = ((MediaQuery.sizeOf(context).width - 880) / 2)
+        .clamp(20.0, double.infinity)
+        .toDouble();
     return Scaffold(
       appBar: AppBar(title: const Text('导入课程')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 36),
+        padding: EdgeInsets.fromLTRB(sidePadding, 16, sidePadding, 36),
         children: [
           Text(
             '选择导入方式后，课程都会先进入可修改的草稿；确认后才会写入课程。',
@@ -361,6 +364,7 @@ class _ImportEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Card(
+    clipBehavior: Clip.antiAlias,
     child: ListTile(
       leading: CircleAvatar(
         backgroundColor: Theme.of(context).colorScheme.primaryContainer,

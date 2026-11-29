@@ -404,6 +404,7 @@ class _MonthView extends StatelessWidget {
   final Map<String, List<CalendarOccurrence>> data;
   final bool desktop;
   final ValueChanged<DateTime> onSelectDate;
+  static const _columnGap = 4.0;
 
   @override
   Widget build(BuildContext context) {
@@ -423,7 +424,7 @@ class _MonthView extends StatelessWidget {
                   ),
                 ),
               ),
-              if (label != '日') const SizedBox(width: 4),
+              if (label != '日') const SizedBox(width: _columnGap),
             ],
           ],
         ),
@@ -437,10 +438,14 @@ class _MonthView extends StatelessWidget {
                 crossAxisCount: 7,
                 childAspectRatio: 1.12,
                 mainAxisExtent:
-                    !desktop && (gridConstraints.maxWidth - 24) / 7 < 68
+                    !desktop &&
+                        (gridConstraints.maxWidth -
+                                    _columnGap * (DateTime.daysPerWeek - 1)) /
+                                DateTime.daysPerWeek <
+                            68
                     ? 58 * MediaQuery.textScalerOf(context).scale(14) / 14
                     : null,
-                crossAxisSpacing: 4,
+                crossAxisSpacing: _columnGap,
                 mainAxisSpacing: 4,
               ),
               itemBuilder: (context, index) {
@@ -504,7 +509,31 @@ class CalendarMonthDayCell extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final height = constraints.maxHeight;
-          final compact = constraints.maxWidth < 64 || height < 64;
+          final textScaler = MediaQuery.textScalerOf(context);
+          final dateSize = desktop ? 17.0 : 16.0;
+          final dateHeight = textScaler.scale(dateSize) * 1.25;
+          final markerHeight = textScaler.scale(10) * 1.4;
+          final dateLabel = Text(
+            '${date.day}',
+            maxLines: 1,
+            style: TextStyle(
+              color: inMonth ? AppColors.ink : AppColors.muted,
+              fontSize: dateSize,
+              height: 1.25,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          );
+          Text countLabel(int count) => Text(
+            '+$count',
+            maxLines: 1,
+            style: TextStyle(fontSize: 10, height: 1.4, color: AppColors.muted),
+          );
+
+          final compact =
+              constraints.maxWidth < 64 ||
+              height < 64 ||
+              height < dateHeight + markerHeight + 12;
           if (compact) {
             return DecoratedBox(
               decoration: decoration,
@@ -516,35 +545,13 @@ class CalendarMonthDayCell extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          '${date.day}',
-                          maxLines: 1,
-                          style: TextStyle(
-                            color: inMonth ? AppColors.ink : AppColors.muted,
-                            fontSize: 14,
-                            height: 1.35,
-                            fontWeight: selected
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                          ),
-                        ),
+                        dateLabel,
                         const SizedBox(height: 2),
                         SizedBox(
-                          height:
-                              MediaQuery.textScalerOf(context).scale(10) * 1.4,
+                          height: markerHeight,
                           child: items.isEmpty
                               ? null
-                              : Center(
-                                  child: Text(
-                                    '+${items.length}',
-                                    maxLines: 1,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      height: 1.4,
-                                      color: AppColors.muted,
-                                    ),
-                                  ),
-                                ),
+                              : Center(child: countLabel(items.length)),
                         ),
                       ],
                     ),
@@ -553,35 +560,33 @@ class CalendarMonthDayCell extends StatelessWidget {
               ),
             );
           }
-          final padding = height >= 72
-              ? 6.0
-              : height >= 48
-              ? 4.0
-              : 2.0;
-          final dateHeight = MediaQuery.textScalerOf(context).scale(13) * 1.4;
-          final gap = height >= 48 ? 2.0 : 0.0;
+          final padding = height >= 72 ? 6.0 : 4.0;
+          const gap = 2.0;
           final summaryFontSize = height < 72 ? 9.0 : 11.0;
           final summaryHeight = math.max(
             height >= 72 ? 20.0 : 13.0,
-            MediaQuery.textScalerOf(context).scale(summaryFontSize) * 1.4 + 2,
+            textScaler.scale(summaryFontSize) * 1.4 + 2,
           );
           final availableForSummary = math.max(
             0.0,
             height - padding * 2 - dateHeight - gap,
           );
           final requestedCount = desktop ? 3 : 1;
-          final visibleCount = summaryHeight == 0
-              ? 0
-              : math.min(
-                  requestedCount,
-                  (availableForSummary / summaryHeight).floor(),
-                );
+          var visibleCount = math.min(
+            requestedCount,
+            (availableForSummary / summaryHeight).floor(),
+          );
+          if (items.length > visibleCount) {
+            visibleCount = math.min(
+              requestedCount,
+              math.max(
+                0,
+                ((availableForSummary - markerHeight) / summaryHeight).floor(),
+              ),
+            );
+          }
           final shownItems = items.take(visibleCount).toList();
           final hiddenCount = items.length - shownItems.length;
-          final showMarker = items.isNotEmpty && visibleCount == 0;
-          final markerText = showMarker
-              ? (items.length > 1 ? '+${items.length}' : '•')
-              : (hiddenCount > 0 ? '+$hiddenCount' : null);
 
           return Container(
             decoration: decoration,
@@ -593,32 +598,14 @@ class CalendarMonthDayCell extends StatelessWidget {
                   left: padding,
                   top: padding,
                   right: padding,
-                  height: math.min(
-                    dateHeight,
-                    math.max(0.0, height - padding * 2),
-                  ),
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: Text(
-                      '${date.day}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: inMonth ? AppColors.ink : AppColors.muted,
-                        fontSize: height < 48 ? 11 : 13,
-                        height: 1.3,
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
-                    ),
-                  ),
+                  height: dateHeight,
+                  child: FittedBox(fit: BoxFit.scaleDown, child: dateLabel),
                 ),
                 if (shownItems.isNotEmpty)
                   Positioned(
                     left: padding,
                     right: padding,
-                    bottom: padding,
+                    top: padding + dateHeight + gap,
                     height: summaryHeight * shownItems.length,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -655,23 +642,15 @@ class CalendarMonthDayCell extends StatelessWidget {
                       ],
                     ),
                   ),
-                if (markerText != null)
+                if (hiddenCount > 0)
                   Positioned(
+                    left: padding,
                     right: padding,
-                    top: shownItems.isNotEmpty ? padding : null,
-                    bottom: shownItems.isNotEmpty
-                        ? null
-                        : math.max(1.0, padding - 1),
-                    height: MediaQuery.textScalerOf(context).scale(8) * 1.4,
-                    child: Text(
-                      markerText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: height < 48 ? 7 : 8,
-                        height: 1.3,
-                        color: AppColors.muted,
-                      ),
+                    bottom: padding,
+                    height: markerHeight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: countLabel(hiddenCount),
                     ),
                   ),
               ],
