@@ -2702,6 +2702,37 @@ void main() {
       expect(proposal.blocks.single.orderingReason, 'deadline_first');
     });
 
+    test('无截止任务不得反超当天 date_only 截止任务（截止 23:59:59 晚于 horizonEnd 22:00）', () {
+      // 回归：曾把「无截止」的 rank 取成 horizonEnd(22:00)，而 date_only 截止是
+      // 当日 23:59:59，于是无截止任务反而排在有截止任务之前，与 ordering_reason
+      // 自报的 deadline_first 相反。2026-11-10 与 Python 镜像实现比对时发现。
+      final proposal = generateSchedule(
+        baseInput(
+          demands: [
+            ScheduleTaskDemand(
+              taskId: 't-nodl',
+              title: '无截止',
+              requiredMinutes: 90,
+            ),
+            ScheduleTaskDemand(
+              taskId: 't-etoday',
+              title: '今天截止',
+              requiredMinutes: 30,
+              deadline: ScheduleDeadline.dateOnly(_monday),
+            ),
+          ],
+        ),
+      );
+
+      final first = proposal.blocks.first;
+      expect(first.taskId, 't-etoday');
+      expect(first.orderingReason, 'deadline_first');
+      final second = proposal.blocks.firstWhere((b) => b.taskId == 't-nodl');
+      expect(second.orderingReason, 'stable_input_order');
+      expect(first.endAt.isAfter(second.startAt) && second.endAt.isAfter(first.startAt),
+          isFalse);
+    });
+
     test('单日例外不触碰 recurrence 语义：item_type 保持 recurring，且不产生规则类变更', () {
       final proposal = generateSchedule(
         baseInput(

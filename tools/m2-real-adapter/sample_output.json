@@ -1,0 +1,107 @@
+{
+  "tasks": [
+    {
+      "task_id": "33333333-3333-4333-8333-333333333333",
+      "name": "背单词",
+      "kind": "recurring",
+      "duration_minutes": 30,
+      "deadline": null,
+      "recurrence": {
+        "schedule_type": "daily",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "starts_on": "2026-09-07",
+        "ends_on": null
+      },
+      "available_from": null,
+      "planned_date": null
+    },
+    {
+      "task_id": "44444444-4444-4444-8444-444444444444",
+      "name": "线性代数复习",
+      "kind": "recurring",
+      "duration_minutes": null,
+      "deadline": null,
+      "recurrence": {
+        "schedule_type": "custom",
+        "weekdays": [
+          1,
+          3,
+          5
+        ],
+        "starts_on": "2026-09-07",
+        "ends_on": null
+      },
+      "available_from": null,
+      "planned_date": null
+    },
+    {
+      "task_id": "55555555-5555-4555-8555-555555555555",
+      "name": "完成实验报告",
+      "kind": "one_time",
+      "duration_minutes": null,
+      "deadline": {
+        "kind": "date_only",
+        "date": "2026-11-02"
+      },
+      "recurrence": null,
+      "available_from": null,
+      "planned_date": null
+    },
+    {
+      "task_id": "66666666-6666-4666-8666-666666666666",
+      "name": "实验课作业",
+      "kind": "one_time",
+      "duration_minutes": null,
+      "deadline": {
+        "kind": "exact",
+        "at": "2026-11-10T18:00:00+08:00"
+      },
+      "recurrence": null,
+      "available_from": null,
+      "planned_date": null
+    }
+  ],
+  "fixed_events": [],
+  "daily_overrides": [
+    {
+      "id": "ov-task",
+      "item_id": "33333333-3333-4333-8333-333333333333",
+      "local_date": "2026-11-10",
+      "action": "reschedule",
+      "planned_start_minute": 1140,
+      "planned_end_minute": 1170,
+      "item_type": "recurring"
+    }
+  ],
+  "blocked": [],
+  "warnings": [
+    {
+      "code": "DURATION_MISSING",
+      "task_id": "44444444-4444-4444-8444-444444444444",
+      "detail": "check_mode=simple，无 target_duration_seconds；不猜时长"
+    },
+    {
+      "code": "DURATION_MISSING",
+      "task_id": "55555555-5555-4555-8555-555555555555",
+      "detail": "one_time_reminders 全表无 duration 列（GAP-1）；不猜时长"
+    },
+    {
+      "code": "DURATION_MISSING",
+      "task_id": "66666666-6666-4666-8666-666666666666",
+      "detail": "one_time_reminders 全表无 duration 列（GAP-1）；不猜时长"
+    }
+  ],
+  "window": [
+    "2026-11-09",
+    "2026-11-15"
+  ],
+  "window_in_past": false
+}

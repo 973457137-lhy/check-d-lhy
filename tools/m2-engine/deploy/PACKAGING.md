@@ -97,6 +97,38 @@ def start_engine(workspace="/workspace"):
 
 ## 六、自检（可选，但建议在容器里跑一次）
 
+### 6.1 部署后自检：`selfcheck.dart`（打真实 HTTP，验的就是你起的那个进程）
+
+> 这个文件**不在**第一节那 10 个文件的最小包里，需要单独拷进容器（放 `tools/m2-engine/deploy/` 下即可）。
+
+```bash
+# 在引擎包根目录（含 pubspec.yaml 那一层）
+dart run tools/m2-engine/deploy/selfcheck.dart          # 默认 8787
+dart run tools/m2-engine/deploy/selfcheck.dart 8899     # 指定端口
+M2_ENGINE_PORT=8899 dart run tools/m2-engine/deploy/selfcheck.dart
+```
+
+做 10 项检查：`/health` 200、`service=m2-engine`、`semantics_stamp` 非空、
+`semantics` 至少 10 项且全 `true`、`/generate_schedule` 200 且有 block、
+`/validate_schedule` 200 且 `valid=true`、未知路径 404。
+
+退出码：**0 = 全通过 / 1 = 有失败项 / 2 = 连不上引擎**。
+失败时按「连不上 / 端口被占 / 旧进程 / 业务出错」四层给诊断，不用自己猜卡在哪一层。
+
+**和 `smoke.dart` 的区别**（别只跑一个）：
+- `smoke.dart` 在**进程内**起临时端口验逻辑，证明「代码是对的」；
+- `selfcheck.dart` 打**你已经部署的那个端口**，证明「现在跑着的这个进程是对的」——
+  包括 `semantics_stamp` 是否为当前代码，旧进程会被当场抓出来
+  （`dart run` 不热重载，换文件后没重启就会打到旧代码）。
+
+M2 侧实测记录（2026-11-06 22:3x，本机 8899 真实起服务）：
+正常 → 10 项全 PASS / `SELFCHECK OK` / exit 0；
+指向空端口 9999 → 打印四层诊断 / exit 2；
+第二版漏传 `input.base_version`、第三版 `/validate_schedule` 只传 `proposal` 没传 `input`，
+两次都被实测抓出并修掉——这个脚本本身也是被实测过的，不是「写完就交」。
+
+### 6.2 完整回归：`smoke.dart`（验逻辑，91 项）
+
 ```bash
 /opt/flutter/bin/dart run tools/m2-engine/bin/smoke.dart
 # 末行 SMOKE OK，退出码 0；当前 91 项断言（内部会自己起临时端口跑真实 HTTP）

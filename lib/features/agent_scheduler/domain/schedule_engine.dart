@@ -215,7 +215,16 @@ ProposedBlock _enrich(ProposedBlock block, ScheduleTaskDemand? demand) {
 
 DateTime _deadlineRank(ScheduleTaskDemand demand, ScheduleInput input) {
   final deadline = demand.deadline;
-  if (deadline == null) return input.horizonEnd;
+  // 无截止 = 排在**所有**有截止的任务之后。
+  //
+  // 这里曾用 `input.horizonEnd` 顶替「无截止」，是错的：`date_only` 的截止是
+  // 当日 23:59:59，比默认 horizonEnd（同日 22:00）更晚，于是「无截止任务」
+  // （rank=22:00）会反超「当天有截止任务」（rank=23:59:59），
+  // 而 `ordering_reason` 仍写着 deadline_first —— 标签与行为不符。
+  //
+  // 2026-11-10 与 Python 镜像实现同场景比对时暴露：镜像把有截止的排前面，
+  // 引擎排后面，同一份数据两份实现给出不同排期。改用远未来哨兵值，两侧一致。
+  if (deadline == null) return DateTime.utc(9999, 12, 31);
   return deadline.latestEndAt;
 }
 
