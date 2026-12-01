@@ -119,15 +119,18 @@ class AgentRepository {
         );
       });
 
-  Future<void> appendMessage(AgentChatMessage message) =>
+  Future<void> appendTurn(AgentChatMessage user, AgentChatMessage assistant) =>
       _database.transaction(() async {
-        if (!{'user', 'assistant'}.contains(message.role) ||
-            message.text.trim().isEmpty ||
-            message.text.length > 24000) {
+        if (user.role != 'user' ||
+            assistant.role != 'assistant' ||
+            [
+              user,
+              assistant,
+            ].any((m) => m.text.trim().isEmpty || m.text.length > 24000)) {
           throw const AgentException('消息内容无效或过长。');
         }
         final workspace = await loadWorkspace();
-        final messages = [...workspace.messages, message];
+        final messages = [...workspace.messages, user, assistant];
         await _save(
           workspace.copyWith(
             messages: messages.length > 100
@@ -604,7 +607,16 @@ class AgentRepository {
     return bounded;
   }
 
-  Future<AgentProposal> prepareProposal(AgentProposal proposal) async {
+  Future<AgentProposal> prepareProposal(AgentProposal proposal) =>
+      _prepareProposal(proposal, courseImportOnly: false);
+
+  Future<AgentProposal> prepareSchoolCourseImport(AgentProposal proposal) =>
+      _prepareProposal(proposal, courseImportOnly: true);
+
+  Future<AgentProposal> _prepareProposal(
+    AgentProposal proposal, {
+    required bool courseImportOnly,
+  }) async {
     final context = await buildContext();
     if (proposal.contextRevision != context.revision) {
       throw const AgentException('日程或档案已变化，请重新生成提案。', code: 'stale_proposal');
@@ -614,82 +626,91 @@ class AgentRepository {
       workspace: await loadWorkspace(),
       proposal: proposal,
       now: _clock(),
+      courseImportOnly: courseImportOnly,
     );
   }
 
   Future<AgentApplyResult> applyProposal(AgentProposal proposal) =>
-      _database.transaction(() async {
-        _assertOwner();
-        _proposalId(proposal.id);
-        final appliedKey = 'agent.v1:$userId:applied:${proposal.id}';
-        final applied = await (_database.select(
-          _database.appSettings,
-        )..where((row) => row.key.equals(appliedKey))).getSingleOrNull();
-        if (applied != null) {
-          return const AgentApplyResult(
-            summary: '该提案已经应用，无需重复确认。',
-            changedCount: 0,
-            alreadyApplied: true,
-          );
-        }
-        if (proposal.questions.isNotEmpty) {
-          throw const AgentException(
-            '提案仍有待确认信息，请先补充后重新生成。',
-            code: 'needs_answers',
-          );
-        }
-        final prepared = await prepareProposal(proposal);
-        if (prepared.operations.length > 80) {
-          throw const AgentException('单次调整过多，请分批确认。');
-        }
-        if (prepared.operations.isEmpty) {
-          return const AgentApplyResult(summary: '没有需要写入的变更。', changedCount: 0);
-        }
-        final before = await _snapshot();
-        var workspace = await loadWorkspace();
-        final workspaceBefore = _planningWorkspace(workspace);
-        final aliases = <String, String>{};
-        for (final operation in prepared.operations) {
-          _assertOwner();
-          _rejectFacts(operation.data);
-          workspace = await _execute(operation, workspace, aliases);
-        }
-        final after = await _snapshot();
-        final delta = _delta(before, after);
-        final history = [
-          ...workspace.history,
-          <String, Object?>{
-            'id': proposal.id,
-            'createdAt': _clock().toIso8601String(),
-            'summary': proposal.reply,
-            'changedCount': prepared.operations.length,
-            'changes': delta,
-            'workspaceBefore': workspaceBefore,
-            'workspaceAfter': _planningWorkspace(workspace),
-            'undone': false,
-          },
-        ];
-        workspace = workspace.copyWith(
-          history: history.length > 20
-              ? history.sublist(history.length - 20)
-              : history,
+      _applyProposal(proposal, courseImportOnly: false);
+
+  Future<AgentApplyResult> applySchoolCourseImport(AgentProposal proposal) =>
+      _applyProposal(proposal, courseImportOnly: true);
+
+  Future<AgentApplyResult> _applyProposal(
+    AgentProposal proposal, {
+    required bool courseImportOnly,
+  }) => _database.transaction(() async {
+    _assertOwner();
+    _proposalId(proposal.id);
+    final appliedKey = 'agent.v1:$userId:applied:${proposal.id}';
+    final applied = await (_database.select(
+      _database.appSettings,
+    )..where((row) => row.key.equals(appliedKey))).getSingleOrNull();
+    if (applied != null) {
+      return const AgentApplyResult(
+        summary: '该提案已经应用，无需重复确认。',
+        changedCount: 0,
+        alreadyApplied: true,
+      );
+    }
+    if (proposal.questions.isNotEmpty) {
+      throw const AgentException('提案仍有待确认信息，请先补充后重新生成。', code: 'needs_answers');
+    }
+    final prepared = await _prepareProposal(
+      proposal,
+      courseImportOnly: courseImportOnly,
+    );
+    if (prepared.operations.length > 80) {
+      throw const AgentException('单次调整过多，请分批确认。');
+    }
+    if (prepared.operations.isEmpty) {
+      return const AgentApplyResult(summary: '没有需要写入的变更。', changedCount: 0);
+    }
+    final before = await _snapshot();
+    var workspace = await loadWorkspace();
+    final workspaceBefore = _planningWorkspace(workspace);
+    final aliases = <String, String>{};
+    for (final operation in prepared.operations) {
+      _assertOwner();
+      _rejectFacts(operation.data);
+      workspace = await _execute(operation, workspace, aliases);
+    }
+    final after = await _snapshot();
+    final delta = _delta(before, after);
+    final history = [
+      ...workspace.history,
+      <String, Object?>{
+        'id': proposal.id,
+        'createdAt': _clock().toIso8601String(),
+        'summary': proposal.reply,
+        'changedCount': prepared.operations.length,
+        'changes': delta,
+        'workspaceBefore': workspaceBefore,
+        'workspaceAfter': _planningWorkspace(workspace),
+        'undone': false,
+      },
+    ];
+    workspace = workspace.copyWith(
+      history: history.length > 20
+          ? history.sublist(history.length - 20)
+          : history,
+    );
+    _assertOwner();
+    await _save(workspace);
+    await _database
+        .into(_database.appSettings)
+        .insert(
+          AppSettingsCompanion.insert(
+            key: appliedKey,
+            value: 'applied',
+            updatedAt: _clock().toUtc(),
+          ),
         );
-        _assertOwner();
-        await _save(workspace);
-        await _database
-            .into(_database.appSettings)
-            .insert(
-              AppSettingsCompanion.insert(
-                key: appliedKey,
-                value: 'applied',
-                updatedAt: _clock().toUtc(),
-              ),
-            );
-        return AgentApplyResult(
-          summary: '已应用 ${prepared.operations.length} 项调整。',
-          changedCount: prepared.operations.length,
-        );
-      });
+    return AgentApplyResult(
+      summary: '已应用 ${prepared.operations.length} 项调整。',
+      changedCount: prepared.operations.length,
+    );
+  });
 
   Future<AgentApplyResult> undoLast() => _database.transaction(() async {
     _assertOwner();

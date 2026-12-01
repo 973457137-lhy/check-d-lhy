@@ -1,4 +1,4 @@
-import { createAgentHandler } from './core.mjs';
+import { createAgentHandler, GatewayError } from './core.mjs';
 import { defaultKey, serviceHeaders, supportsImages } from './settings.mjs';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
@@ -34,7 +34,7 @@ const handler = createAgentHandler({
       headers: serviceHeaders(serviceKey),
       body: JSON.stringify({ p_user_id: userId }), signal: AbortSignal.timeout(10000),
     });
-    if (!response.ok) throw new Error('Quota service unavailable');
+    if (!response.ok) throw new GatewayError('quota_unavailable', '云端请求额度服务未就绪。', 503);
     return (await response.json()) === true;
   },
 });

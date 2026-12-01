@@ -38,17 +38,24 @@ Map<String, Object?> _requestBody(
       17 * 1024 * 1024) {
     throw const AgentException('这组附件处理后仍过大，请减少图片或扫描页，分批发送；附件会保留。');
   }
-  final recent = history.length > 12
-      ? history.sublist(history.length - 12)
-      : history;
+  // Older clients saved unanswered attempts. Only completed turns are context.
+  final recent = <AgentChatMessage>[];
+  for (var i = 1; i < history.length; i++) {
+    if (history[i - 1].role == 'user' && history[i].role == 'assistant') {
+      recent.addAll([history[i - 1], history[i]]);
+    }
+  }
   return {
     'request': request.trim(),
     'context': context.toJson(),
     'history': recent
+        .skip(recent.length > 12 ? recent.length - 12 : 0)
         .map(
           (m) => {
             'role': m.role == 'user' ? 'user' : 'assistant',
-            'text': m.text,
+            'text': m.text.length > 12000
+                ? '${m.text.substring(0, 11999)}…'
+                : m.text,
           },
         )
         .toList(),
@@ -64,6 +71,13 @@ AgentException _safeError(Object? data, int status) {
     'model_not_configured' => '管理员尚未配置模型密钥。',
     'quota_exceeded' => '请求较频繁或今日额度已用完，请稍后再试。',
     'model_busy' => '模型服务繁忙，请稍后重试。',
+    'model_access_denied' => '模型服务拒绝了云端凭据，请管理员检查密钥和模型访问权限。',
+    'model_balance' => '模型账户余额或套餐额度不足，请联系管理员。',
+    'model_unavailable' => '暂时无法连接模型服务，输入已保留，可稍后重试。',
+    'invalid_context' => '这次发送的日程资料过多，请缩小范围后重试。',
+    'invalid_history' => '这次对话历史未通过校验，请检查版本后重试。',
+    'invalid_model_reply' || 'empty_model_reply' => '模型未返回可读取的回复，输入已保留，请重试。',
+    'quota_unavailable' => '云端请求额度服务未就绪，请管理员检查数据库迁移。',
     'model_timeout' => '模型响应超时，请保留输入后重试。',
     'origin_not_allowed' => '当前网页来源尚未被云端允许，请联系管理员。',
     'vision_unavailable' => '当前模型不支持图片，请先提取正文。',
@@ -71,7 +85,13 @@ AgentException _safeError(Object? data, int status) {
     'invalid_proposal' ||
     'protected_field' ||
     'unsupported_operation' => '模型提案未通过校验，未修改数据，请重试。',
-    _ => status == 401 ? '登录状态已失效，请重新登录。' : '智能体服务暂不可用，请保留输入后重试。',
+    _ => switch (status) {
+      401 => '登录状态已失效，请重新登录。',
+      404 => '找不到智能体接口，请管理员确认服务地址及函数部署。',
+      413 => '本次发送内容过大，请减少附件后重试。',
+      429 => '请求过于频繁，请稍后重试。',
+      _ => '智能体请求失败（HTTP $status），输入已保留。',
+    },
   };
   return AgentException(message, code: code ?? 'http_$status');
 }
@@ -135,29 +155,32 @@ class LocalAgentGateway implements AgentGateway {
     required this.token,
     http.Client? client,
   }) : _client = client ?? http.Client() {
-    if (!{'127.0.0.1', 'localhost', '::1'}.contains(endpoint.host) ||
-        !{'http', 'https'}.contains(endpoint.scheme) ||
-        endpoint.userInfo.isNotEmpty ||
-        endpoint.hasQuery ||
-        endpoint.hasFragment ||
-        token.length < 16) {
+    if (!accepts(endpoint, token)) {
       throw ArgumentError('本机联调仅允许带临时令牌的localhost接口。');
     }
   }
+  static bool accepts(Uri endpoint, String token) =>
+      {'127.0.0.1', 'localhost', '::1'}.contains(endpoint.host) &&
+      {'http', 'https'}.contains(endpoint.scheme) &&
+      endpoint.userInfo.isEmpty &&
+      !endpoint.hasQuery &&
+      !endpoint.hasFragment &&
+      token.length >= 16;
   final Uri endpoint;
   final String token;
   final http.Client _client;
   Future<Map<String, dynamic>> _send(Map<String, Object?> body) async {
     try {
+      final request = http.Request('POST', endpoint)
+        ..followRedirects = false
+        ..headers.addAll({
+          'content-type': 'application/json',
+          'x-checkd-dev-token': token,
+        })
+        ..body = jsonEncode(body);
       final response = await _client
-          .post(
-            endpoint,
-            headers: {
-              'content-type': 'application/json',
-              'x-checkd-dev-token': token,
-            },
-            body: jsonEncode(body),
-          )
+          .send(request)
+          .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 100));
       Object? decoded;
       try {

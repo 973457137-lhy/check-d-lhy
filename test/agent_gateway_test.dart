@@ -49,10 +49,15 @@ void main() {
         history: [
           for (var i = 0; i < 14; i++)
             AgentChatMessage(
-              role: 'user',
+              role: i.isEven ? 'user' : 'assistant',
               text: 'message $i',
               createdAt: DateTime(2026, 11, 23),
             ),
+          AgentChatMessage(
+            role: 'user',
+            text: '以前失败的尝试',
+            createdAt: DateTime(2026, 11, 23),
+          ),
         ],
       );
       expect(proposal.hasChanges, false);

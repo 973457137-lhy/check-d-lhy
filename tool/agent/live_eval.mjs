@@ -4,7 +4,9 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 
-const runtime = JSON.parse(await readFile(resolve(homedir(), '.codex/tmp/checkd-agent-runtime.json'), 'utf8'));
+const runtimePath = process.env.CHECKD_TEST_RUNTIME_FILE ||
+  resolve(homedir(), '.codex/tmp/checkd-agent-runtime.json');
+const runtime = JSON.parse(await readFile(runtimePath, 'utf8'));
 const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
 const context = { revision: 'live-generic-r1', profile: { timezone: 'Asia/Shanghai', learningShare: 0.2, sleepStartMinute: 0, sleepEndMinute: 450, livingMinutesPerDay: 180, confirmedFrom: day, confirmedThrough: day }, goals: [], tasks: [{ id: 'task-alpha', name: '复习词汇', kind: 'oneTime', executionMode: 'timed', notes: '', scheduledAt: `${day}T20:00:00+08:00` }], courses: [{ id: 'course-alpha', name: '测试课程', rules: [{ id: 'rule-alpha', weekday: 1, startsAtMinute: 540, endsAtMinute: 600 }] }], calendarDays: [{ date: day, unknownDuration: false, events: [{ id: 'course-alpha-occurrence', entityId: 'course-alpha', ruleId: 'rule-alpha', type: 'course', title: '测试课程', startMinute: 540, endMinute: 600, managed: false, completed: false }] }], feedback: [], timerSessions: [], completions: [] };
 const cases = [

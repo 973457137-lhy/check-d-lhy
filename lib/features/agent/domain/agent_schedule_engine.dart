@@ -15,7 +15,12 @@ class AgentScheduleEngine {
     required AgentWorkspace workspace,
     required AgentProposal proposal,
     required DateTime now,
+    bool courseImportOnly = false,
   }) {
+    if (courseImportOnly &&
+        proposal.operations.any((op) => op.action != 'create_course')) {
+      throw const AgentException('课表提取只支持新增课程，请重新识别。');
+    }
     if (proposal.operations.isEmpty) return proposal;
     final profile = <String, Object?>{
       'learningShare': .2,
@@ -62,8 +67,41 @@ class AgentScheduleEngine {
 
     // First project calendar replacements and explicit moves so validation uses
     // the proposed state, not the now-obsolete occupied intervals.
+    final knownCourses = <String>{};
+    if (proposal.operations.any((op) => op.action == 'create_course')) {
+      final editedCourses = {
+        for (final op in proposal.operations)
+          if (op.action == 'update_course' || op.action == 'archive_course')
+            op.entityId,
+      };
+      for (final course in _maps(context.data['courses'])) {
+        if (course['deletedAt'] != null ||
+            course['status'] == 'archived' ||
+            editedCourses.contains(course['id'])) {
+          continue;
+        }
+        final key = _scheduledCourseKey(course);
+        if (key != null) knownCourses.add(key);
+      }
+    }
     for (final op in proposal.operations) {
       final data = Map<String, Object?>.from(op.data);
+      if (op.action == 'create_course') {
+        final key = _scheduledCourseKey(data);
+        if (key != null && !knownCourses.add(key)) {
+          if (op.entityId != null &&
+              proposal.operations.any(
+                (other) =>
+                    !identical(other, op) &&
+                    (other.entityId == op.entityId ||
+                        other.data['courseId'] == op.entityId),
+              )) {
+            throw AgentException('「${data['name']}」已存在，请用已有课程编号安排调课。');
+          }
+          warnings.add('「${data['name']}」已有相同课程及上课规则，已跳过重复导入。');
+          continue;
+        }
+      }
       if (op.action == 'create_course' ||
           op.action == 'archive_course' ||
           (op.action == 'update_course' &&
@@ -397,7 +435,7 @@ class AgentScheduleEngine {
       );
     }
 
-    if (needsReflow) {
+    if (needsReflow && !courseImportOnly) {
       final displaced = <(_Day, _Slot)>[];
       for (final link in workspace.taskLinks.where(
         (link) =>
@@ -551,12 +589,19 @@ class AgentScheduleEngine {
         if (day.slots.any(
           (other) => !identical(slot, other) && slot.overlaps(other),
         )) {
+          if (courseImportOnly) {
+            warnings.add(
+              '${day.date}「${slot.title}」与已有时段重叠。确认后仅添加课程，可在日历中另行调整。',
+            );
+            continue;
+          }
           throw AgentException('${day.date} 的安排与课程、睡眠、占用或其他目标冲突，请重新生成。');
         }
       }
     }
     for (final group in _weekGroups(days.values).values) {
-      if (_used(group) > _budget(group, profile) &&
+      if (!courseImportOnly &&
+          _used(group) > _budget(group, profile) &&
           group.any((day) => day.slots.any((slot) => slot.proposed))) {
         throw const AgentException('所有目标合计超过了本周共享空闲预算，请减少安排或补充真实可用时间。');
       }
@@ -628,6 +673,65 @@ class AgentScheduleEngine {
       }
     }
     return _budget(days, profile);
+  }
+
+  static String? _scheduledCourseKey(Map<String, Object?> course) {
+    final rules = _maps(course['rules']).where((r) => r['deletedAt'] == null);
+    final name = course['name'];
+    if (rules.isEmpty || name is! String || name.trim().isEmpty) {
+      return null;
+    }
+    List<String>? values(Object? value) {
+      if (value == null) return [];
+      if (value is String) {
+        try {
+          value = jsonDecode(value);
+        } on FormatException {
+          return null;
+        }
+      }
+      if (value is! List || value.any((v) => v is! String && v is! int)) {
+        return null;
+      }
+      return value.map((v) => v.toString()).toList()..sort();
+    }
+
+    final keys = <String>[];
+    for (final r in rules) {
+      final weeks = values(r['weekNumbers'] ?? r['weekNumbersJson']);
+      final sections = values(r['sectionIds'] ?? r['sectionIdsJson']);
+      if (weeks == null || sections == null) return null;
+      keys.add(
+        jsonEncode([
+          r['weekday'],
+          r['startsAtMinute'],
+          r['endsAtMinute'],
+          r['weekRuleType'] ?? 'everyWeek',
+          r['startWeek'],
+          r['endWeek'],
+          r['intervalWeeks'],
+          weeks,
+          r['timeMode'] ?? 'customTime',
+          r['scheduleTemplateId'],
+          sections,
+          r['classroomOverride'],
+        ]),
+      );
+    }
+    keys.sort();
+    return jsonEncode([
+      for (final field in [
+        'name',
+        'teacher',
+        'classroom',
+        'semesterId',
+        'semester',
+      ])
+        course[field]?.toString().trim() ?? '',
+      for (final field in ['semesterStartsOn', 'semesterEndsOn'])
+        course[field]?.toString().split('T').first,
+      keys,
+    ]);
   }
 
   static void _projectCourse(

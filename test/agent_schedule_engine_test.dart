@@ -90,6 +90,43 @@ void main() {
     );
   }
 
+  test('unreadable old course details do not block a new course', () {
+    const rule = {
+      'weekday': 1,
+      'startsAtMinute': 540,
+      'endsAtMinute': 585,
+      'weekRuleType': 'everyWeek',
+    };
+    final added = prepare(
+      [
+        const AgentOperation(
+          action: 'create_course',
+          data: {
+            'name': '线性代数',
+            'semesterStartsOn': '2026-11-23',
+            'semesterEndsOn': '2026-12-27',
+            'rules': [rule],
+          },
+        ),
+      ],
+      courses: [
+        {
+          'id': 'legacy-name',
+          'name': 42,
+          'rules': [rule],
+        },
+        {
+          'id': 'legacy-json',
+          'name': '线性代数',
+          'rules': [
+            {...rule, 'weekNumbersJson': '['},
+          ],
+        },
+      ],
+    );
+    expect(added.operations.single.data['name'], '线性代数');
+  });
+
   test(
     'shared 20 percent budget counts all goals once and excludes unconfirmed days',
     () {

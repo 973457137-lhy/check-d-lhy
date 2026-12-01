@@ -275,8 +275,9 @@ void main() {
     'workspace and chat are isolated and messages do not invalidate proposal context',
     () async {
       final revision = (await agent.buildContext()).revision;
-      await agent.appendMessage(
+      await agent.appendTurn(
         AgentChatMessage(role: 'user', text: '请帮助安排时间', createdAt: now),
+        AgentChatMessage(role: 'assistant', text: '今天想从几点开始？', createdAt: now),
       );
       expect((await agent.buildContext()).revision, revision);
       final other = AgentRepository(
@@ -538,6 +539,49 @@ void main() {
       expect(
         (await database.select(database.tagRecords).get()).single.archived,
         isTrue,
+      );
+    },
+  );
+
+  test(
+    'reimporting a timetable skips exact classes and retains other new courses',
+    () async {
+      const lesson = AgentOperation(
+        action: 'create_course',
+        data: {
+          'name': '课程一',
+          'semesterStartsOn': '2026-11-23',
+          'semesterEndsOn': '2026-12-27',
+          'rules': [
+            {
+              'weekday': 1,
+              'weekRuleType': 'everyWeek',
+              'startsAtMinute': 540,
+              'endsAtMinute': 600,
+            },
+          ],
+        },
+      );
+      await agent.applyProposal(await proposal([lesson]));
+      final other = AgentOperation(
+        action: 'create_course',
+        data: {
+          ...lesson.data,
+          'name': '课程二',
+          'rules': [
+            {...(lesson.data['rules'] as List).single as Map, 'weekday': 2},
+          ],
+        },
+      );
+      final mixed = await proposal([lesson, other]);
+      final preview = await agent.prepareProposal(mixed);
+      expect(preview.operations.single.data['name'], '课程二');
+      expect(preview.warnings.join(), contains('跳过重复导入'));
+      await agent.applyProposal(mixed);
+      expect(await database.select(database.courseRecords).get(), hasLength(2));
+      expect(
+        await database.select(database.courseScheduleRuleRecords).get(),
+        hasLength(2),
       );
     },
   );

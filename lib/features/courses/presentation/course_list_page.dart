@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_theme.dart';
 import '../application/course_providers.dart';
 import '../domain/course_models.dart';
+import 'course_adjustment_page.dart';
 import 'course_form_page.dart';
 import 'course_schedule_import_page.dart';
 import 'course_share_page.dart';
@@ -194,6 +195,19 @@ class _CourseCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
+            if (course.rules.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.edit_calendar_outlined, size: 18),
+                  label: const Text('临时 / 批量调课'),
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => CourseAdjustmentPage(course: course),
+                    ),
+                  ),
+                ),
+              ),
             if (course.rules.isEmpty)
               const Text('还没有课程安排')
             else

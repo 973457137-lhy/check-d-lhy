@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import WebKit
 import WidgetKit
 import ActivityKit
 
@@ -15,6 +16,11 @@ import ActivityKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     LocalOcrPlugin.register(with: engineBridge.applicationRegistrar.messenger())
+    let schoolBrowser = FlutterMethodChannel(name: "check_d/school_browser", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    schoolBrowser.setMethodCallHandler { call, result in
+      guard call.method == "clearSiteData" else { result(FlutterMethodNotImplemented); return }
+      WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { result(nil) }
+    }
 
     let channel = FlutterMethodChannel(
       name: "check_d/home_widget",

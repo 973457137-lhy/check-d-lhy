@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:check_d/features/agent/domain/agent_models.dart';
+import 'package:check_d/features/agent/data/school_timetable_text.dart';
 import 'package:check_d/features/agent/presentation/agent_school_page.dart';
 import 'package:check_d/features/agent/presentation/school/agent_school_browser.dart';
 import 'package:flutter/material.dart';
@@ -23,7 +24,12 @@ class _SchoolBrowser implements AgentSchoolBrowser {
   Future<Object?> extract() async {
     extractions++;
     return jsonEncode({
-      'text': '2026-11-23至2026-11-29\n周一\tEnglish\t09:00-10:00',
+      'tables': [
+        [
+          ['星期', '课程名称', '上课时间'],
+          ['周一', 'English', '09:00-10:00'],
+        ],
+      ],
       'truncated': false,
     });
   }
@@ -33,6 +39,25 @@ class _SchoolBrowser implements AgentSchoolBrowser {
 }
 
 void main() {
+  test(
+    'merged timetable cells retain their weekdays and unrelated pages yield no material',
+    () {
+      final preview = timetableFromHtml('''
+      <p>个人中心 泄漏标记</p>
+      <table><tr><th>姓名</th><th>学号</th></tr><tr><td>泄漏标记</td><td>1101</td></tr></table>
+      <table><tr><th>节次</th><th>周一</th><th>周二</th></tr>
+      <tr><td>第一节</td><td rowspan="2">物理</td><td>化学</td></tr>
+      <tr><td>第二节</td><td>体育<span hidden>泄漏标记</span></td></tr></table>''');
+      expect(preview.text, contains('第二节\t物理\t体育'));
+      expect(preview.text, isNot(contains('泄漏标记')));
+      expect(
+        timetableFromHtml(
+          '<form><input value="SECRET"></form><p>我的档案</p>',
+        ).text,
+        isEmpty,
+      );
+    },
+  );
   test(
     'school address allows public HTTPS and excludes local or credential URLs',
     () {
@@ -66,11 +91,21 @@ void main() {
     'table extraction handles platform JSON escaping, empty grids and truncation',
     () {
       final response = jsonEncode({
-        'text': '周一\t09:00\tEnglish',
+        'tables': [
+          [
+            ['姓名', '学号'],
+            ['SECRET', '123456'],
+          ],
+          [
+            ['课程名称', '学号', '上课时间'],
+            ['English', 'SECRET', '09:00'],
+          ],
+        ],
         'truncated': true,
       });
       final decoded = decodeSchoolExtraction(jsonEncode(response));
       expect(decoded.text, contains('English'));
+      expect(decoded.text, isNot(contains('SECRET')));
       expect(decoded.truncated, isTrue);
       expect(
         () => decodeSchoolExtraction('{"text":""}'),
@@ -79,7 +114,12 @@ void main() {
       expect(() => decodeSchoolExtraction('not JSON'), throwsFormatException);
       expect(
         decodeSchoolExtraction({
-          'text': List.filled(60001, '字').join(),
+          'tables': [
+            [
+              ['课程名称', '时间'],
+              [List.filled(60001, '字').join(), '09:00'],
+            ],
+          ],
         }).text.length,
         60000,
       );
@@ -154,7 +194,7 @@ void main() {
       await tester.ensureVisible(preview);
       await tester.enterText(
         preview,
-        '<table><tr><td>English</td><td>09:00</td></tr></table><form><input value="SECRET">ACCOUNT</form><script>evil()</script>',
+        '<table><tr><th>课程名称</th><th>上课时间</th></tr><tr><td>English</td><td>09:00</td></tr></table><div>普通页面姓名ACCOUNT</div><form><input value="SECRET">ACCOUNT</form><script>evil()</script>',
       );
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('整理HTML并预览'));

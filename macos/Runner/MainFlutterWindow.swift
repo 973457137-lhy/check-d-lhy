@@ -2,6 +2,7 @@ import Cocoa
 import FlutterMacOS
 import desktop_multi_window
 import Vision
+import WebKit
 
 class MainFlutterWindow: NSWindow, NSWindowDelegate {
   override func awakeFromNib() {
@@ -11,6 +12,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    let schoolBrowser = FlutterMethodChannel(name: "check_d/school_browser", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    schoolBrowser.setMethodCallHandler { call, result in
+      guard call.method == "clearSiteData" else { result(FlutterMethodNotImplemented); return }
+      WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { result(nil) }
+    }
     let localOcrChannel = FlutterMethodChannel(
       name: "check_d/local_ocr",
       binaryMessenger: flutterViewController.engine.binaryMessenger

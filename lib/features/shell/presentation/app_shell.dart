@@ -8,6 +8,7 @@ import '../../../core/platform/desktop_mini_window.dart';
 import '../../../shared/widgets/check_d_design.dart';
 import '../../../shared/widgets/mascot.dart';
 import '../../../shared/widgets/app_brand_icon.dart';
+import '../../agent/presentation/agent_page.dart';
 import '../../calendar/presentation/calendar_page.dart';
 import '../../courses/presentation/course_form_page.dart';
 import '../../courses/presentation/course_list_page.dart';
@@ -58,6 +59,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             destinations: _destinations,
             page: _pages[_selectedIndex],
             onDestinationSelected: _selectDestination,
+            onAdd: _showCreateSheet,
             onCreateCourse: _createCourse,
             onCreateRecurring: _createRecurring,
             onCreateOneTime: _createOneTime,
@@ -89,6 +91,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 640),
       builder: (context) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -118,6 +121,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                   title: '添加课程',
                   subtitle: '课程会出现在今日时间轴，不参与打卡和专注统计',
                   onTap: () => _openCourseForm(context),
+                  trailing: TextButton(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      openSchoolCourseImport(this.context);
+                    },
+                    child: const Text('一键导入'),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 _CreateOption(
@@ -257,20 +267,28 @@ class _MobileShell extends StatelessWidget {
 
     return Scaffold(
       body: _SweetBackdrop(child: page),
-      bottomNavigationBar: _MobileBottomBar(
-        selectedIndex: navigationIndex,
-        onSelected: (index) {
-          if (index == 2) {
-            onAdd();
-          } else {
-            onDestinationSelected(switch (index) {
-              0 => 0,
-              1 => 1,
-              3 => 2,
-              _ => 3,
-            });
-          }
-        },
+      bottomNavigationBar: Theme(
+        data: Theme.of(context).copyWith(
+          splashFactory: NoSplash.splashFactory,
+          hoverColor: AppColors.primaryStrong.withValues(alpha: .055),
+          highlightColor: AppColors.primaryStrong.withValues(alpha: .09),
+          focusColor: AppColors.primaryStrong.withValues(alpha: .16),
+        ),
+        child: _MobileBottomBar(
+          selectedIndex: navigationIndex,
+          onSelected: (index) {
+            if (index == 2) {
+              onAdd();
+            } else {
+              onDestinationSelected(switch (index) {
+                0 => 0,
+                1 => 1,
+                3 => 2,
+                _ => 3,
+              });
+            }
+          },
+        ),
       ),
     );
   }
@@ -474,6 +492,7 @@ class _MobileNavItem extends StatelessWidget {
       selected: selected,
       label: label,
       child: CheckDPressable(
+        borderRadius: BorderRadius.circular(38),
         pressedScale: .97,
         onTap: onTap,
         child: AnimatedSlide(
@@ -519,6 +538,7 @@ class _DesktopShell extends StatelessWidget {
     required this.destinations,
     required this.page,
     required this.onDestinationSelected,
+    required this.onAdd,
     required this.onCreateCourse,
     required this.onCreateRecurring,
     required this.onCreateOneTime,
@@ -531,6 +551,7 @@ class _DesktopShell extends StatelessWidget {
   final List<_Destination> destinations;
   final Widget page;
   final ValueChanged<int> onDestinationSelected;
+  final VoidCallback onAdd;
   final VoidCallback onCreateCourse;
   final VoidCallback onCreateRecurring;
   final VoidCallback onCreateOneTime;
@@ -551,6 +572,7 @@ class _DesktopShell extends StatelessWidget {
                 selectedIndex: selectedIndex,
                 destinations: destinations,
                 onDestinationSelected: onDestinationSelected,
+                onAdd: onAdd,
                 onCreateCourse: onCreateCourse,
                 onCreateRecurring: onCreateRecurring,
                 onCreateOneTime: onCreateOneTime,
@@ -573,6 +595,7 @@ class _DesktopSidebar extends StatelessWidget {
     required this.selectedIndex,
     required this.destinations,
     required this.onDestinationSelected,
+    required this.onAdd,
     required this.onCreateCourse,
     required this.onCreateRecurring,
     required this.onCreateOneTime,
@@ -584,6 +607,7 @@ class _DesktopSidebar extends StatelessWidget {
   final int selectedIndex;
   final List<_Destination> destinations;
   final ValueChanged<int> onDestinationSelected;
+  final VoidCallback onAdd;
   final VoidCallback onCreateCourse;
   final VoidCallback onCreateRecurring;
   final VoidCallback onCreateOneTime;
@@ -651,7 +675,7 @@ class _DesktopSidebar extends StatelessWidget {
           ),
         const SizedBox(height: 24),
         FilledButton.icon(
-          onPressed: onCreateRecurring,
+          onPressed: onAdd,
           icon: CheckDIcon(CheckDIconType.add, color: AppColors.onPrimary),
           label: const Text('新建'),
           style: FilledButton.styleFrom(
@@ -856,6 +880,7 @@ class _CreateOption extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.trailing,
   });
 
   final CheckDIconType icon;
@@ -863,6 +888,7 @@ class _CreateOption extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -876,7 +902,7 @@ class _CreateOption extends StatelessWidget {
         ),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Text(subtitle),
-        trailing: const CheckDIcon(CheckDIconType.forward),
+        trailing: trailing ?? const CheckDIcon(CheckDIconType.forward),
         onTap: onTap,
       ),
     );

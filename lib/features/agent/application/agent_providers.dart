@@ -5,6 +5,8 @@ import '../../../app/app_providers.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../data/agent_gateway.dart';
 import '../data/agent_repository.dart';
+import '../data/agent_windows_review_environment.dart'
+    if (dart.library.io) '../data/agent_windows_review_environment_io.dart';
 import '../domain/agent_models.dart';
 
 final agentAuthEventsProvider = StreamProvider<String?>((ref) async* {
@@ -50,17 +52,32 @@ final agentWorkspaceProvider = StreamProvider<AgentWorkspace>(
   (ref) => ref.watch(agentRepositoryProvider).watchWorkspace(),
 );
 
-final agentGatewayProvider = Provider<AgentGateway>((ref) {
+final _localReviewGatewayProvider = Provider<LocalAgentGateway?>((ref) {
   const localUrl = String.fromEnvironment('CHECKD_AGENT_DEV_URL');
   const localToken = String.fromEnvironment('CHECKD_AGENT_DEV_TOKEN');
-  if (localUrl.isNotEmpty) {
-    return LocalAgentGateway(endpoint: Uri.parse(localUrl), token: localToken);
+  final environment = windowsReviewEnvironment;
+  final url = localUrl.isNotEmpty
+      ? localUrl
+      : environment['CHECKD_AGENT_DEV_URL'];
+  final token = localUrl.isNotEmpty
+      ? localToken
+      : environment['CHECKD_AGENT_DEV_TOKEN'];
+  if (url == null || url.isEmpty || token == null) return null;
+  final endpoint = Uri.tryParse(url);
+  if (endpoint == null || !LocalAgentGateway.accepts(endpoint, token)) {
+    return null;
   }
-  return SupabaseAgentGateway(ref.watch(supabaseClientProvider));
+  return LocalAgentGateway(endpoint: endpoint, token: token);
 });
 
+final agentGatewayProvider = Provider<AgentGateway>(
+  (ref) =>
+      ref.watch(_localReviewGatewayProvider) ??
+      SupabaseAgentGateway(ref.watch(supabaseClientProvider)),
+);
+
 final agentUsesLocalGatewayProvider = Provider<bool>(
-  (ref) => const String.fromEnvironment('CHECKD_AGENT_DEV_URL').isNotEmpty,
+  (ref) => ref.watch(_localReviewGatewayProvider) != null,
 );
 
 class AgentInteractionState {
@@ -150,6 +167,11 @@ class AgentInteractionController extends Notifier<AgentInteractionState> {
     final repository = ref.read(agentRepositoryProvider);
     final gateway = ref.read(agentGatewayProvider);
     final attachments = [...state.attachments];
+    final question = AgentChatMessage(
+      role: 'user',
+      text: request,
+      createdAt: DateTime.now(),
+    );
     state = state.copyWith(
       busy: true,
       clearError: true,
@@ -159,15 +181,6 @@ class AgentInteractionController extends Notifier<AgentInteractionState> {
     try {
       final workspace = await repository.loadWorkspace();
       final context = await repository.buildContext();
-      if (!_current(generation, owner)) return false;
-      // The current message is supplied separately to the gateway, not twice in history.
-      await repository.appendMessage(
-        AgentChatMessage(
-          role: 'user',
-          text: request,
-          createdAt: DateTime.now(),
-        ),
-      );
       if (!_current(generation, owner)) return false;
       final proposal = await gateway.propose(
         request: request,
@@ -184,11 +197,13 @@ class AgentInteractionController extends Notifier<AgentInteractionState> {
       final automatic =
           prepared.hasChanges &&
           workspace.profile['autoApply'] == true &&
+          !attachments.any((attachment) => attachment.kind == '教务课表') &&
           prepared.questions.isEmpty &&
           !prepared.operations.any(
             (operation) => operation.action.contains('course'),
           );
-      await repository.appendMessage(
+      await repository.appendTurn(
+        question,
         AgentChatMessage(
           role: 'assistant',
           text: [
@@ -207,7 +222,13 @@ class AgentInteractionController extends Notifier<AgentInteractionState> {
           pending: prepared,
           entityNames: _names(context.data),
         );
-        automaticResult = await repository.applyProposal(prepared);
+        try {
+          automaticResult = await repository.applyProposal(prepared);
+        } on Object catch (error) {
+          if (!_current(generation, owner)) return false;
+          state = state.copyWith(busy: false, error: _readable(error));
+          return true; // The conversation was saved; the proposal is still pending.
+        }
         if (!_current(generation, owner)) return false;
       }
       state = state.copyWith(

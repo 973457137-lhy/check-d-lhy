@@ -8,6 +8,7 @@ import 'package:check_d/features/agent/data/agent_gateway.dart';
 import 'package:check_d/features/agent/data/agent_repository.dart';
 import 'package:check_d/features/agent/domain/agent_models.dart';
 import 'package:check_d/features/agent/presentation/agent_page.dart';
+import 'package:check_d/shared/widgets/mascot.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,53 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   for (final width in [390.0, 1280.0]) {
+    testWidgets(
+      'WorkBuddy guide is available before and during chat at $width',
+      (tester) async {
+        final db = AppDatabase.forTesting(NativeDatabase.memory());
+        final repo = _FakeRepository(db);
+        final gateway = _FakeGateway();
+        addTearDown(() async {
+          await repo.close();
+          await db.close();
+        });
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 844);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(_host(repo, gateway));
+        await tester.pumpAndSettle();
+        final welcomeLink = find.text('也可以在 WorkBuddy 找 CheckD 专家');
+        await tester.ensureVisible(welcomeLink);
+        await tester.pumpAndSettle();
+        await tester.tap(welcomeLink);
+        await tester.pumpAndSettle();
+        expect(find.text('打开 WorkBuddy 官网'), findsOneWidget);
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+
+        repo.workspace = AgentWorkspace(
+          messages: [
+            AgentChatMessage(
+              role: 'assistant',
+              text: '你好呀',
+              createdAt: DateTime(2026, 11, 23),
+            ),
+          ],
+        );
+        repo._emit();
+        await tester.pumpAndSettle();
+        expect(welcomeLink, findsNothing);
+        await tester.tap(find.byTooltip('智能体选项'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('WorkBuddy 专家与连接器'));
+        await tester.pumpAndSettle();
+        expect(find.text('打开 WorkBuddy 官网'), findsOneWidget);
+        expect(gateway.calls, 0);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
     testWidgets(
       'agent fits original app theme at $width and keeps changes pending',
       (tester) async {
@@ -54,7 +102,127 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
+    testWidgets('chat mascot follows the last message at width $width', (
+      tester,
+    ) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      final repository = _FakeRepository(database);
+      addTearDown(() async {
+        await repository.close();
+        await database.close();
+      });
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 844);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final first = AgentChatMessage(
+        role: 'assistant',
+        text: '这周先从阅读开始。',
+        createdAt: DateTime(2026, 11, 23),
+      );
+      repository.workspace = AgentWorkspace(messages: [first]);
+      await tester.pumpWidget(_host(repository, _FakeGateway()));
+      await tester.pumpAndSettle();
+
+      final viewport = find.byType(CustomScrollView);
+      final bounds = tester.getRect(viewport);
+      final send = find.byKey(const ValueKey('agent-send'));
+      void expectMascotAtEnd() {
+        final sheep = tester.getRect(_chatMascot);
+        expect(bounds.right - sheep.right, inInclusiveRange(0, 28));
+        expect(bounds.bottom - sheep.bottom, inInclusiveRange(0, 24));
+        expect(tester.getRect(send).top, greaterThanOrEqualTo(bounds.bottom));
+        expect(send.hitTestable(), findsOneWidget);
+      }
+
+      expectMascotAtEnd();
+
+      const last = '最后一项安排是留出时间，复盘这一周的学习进度。';
+      repository.workspace = AgentWorkspace(
+        messages: [
+          ...List.filled(30, first),
+          AgentChatMessage(
+            role: 'assistant',
+            text: last,
+            createdAt: first.createdAt,
+          ),
+        ],
+      );
+      repository._emit();
+      await tester.pumpAndSettle();
+      final chatController = tester
+          .widget<CustomScrollView>(viewport)
+          .controller;
+      final scroll = find.byWidgetPredicate(
+        (widget) => widget is Scrollable && widget.controller == chatController,
+      );
+      await tester.scrollUntilVisible(find.text(last), 400, scrollable: scroll);
+      await tester.ensureVisible(_chatMascot);
+      await tester.pumpAndSettle();
+      final lastText = tester.getRect(find.text(last));
+      expect(lastText.top, greaterThanOrEqualTo(bounds.top));
+      expect(
+        lastText.bottom,
+        lessThanOrEqualTo(tester.getRect(_chatMascot).top),
+      );
+      expectMascotAtEnd();
+
+      if (width == 390) {
+        tester.view.physicalSize = const Size(844, 390);
+        await tester.pumpAndSettle();
+        expect(_chatMascot, findsNothing);
+        expect(send.hitTestable(), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   }
+
+  testWidgets(
+    'phone tabs fit their labels and remain reachable at large text sizes',
+    (tester) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      final repository = _FakeRepository(database);
+      addTearDown(() async {
+        await repository.close();
+        await database.close();
+      });
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(_host(repository, _FakeGateway()));
+      await tester.pumpAndSettle();
+
+      for (final label in ['对话', '目标与资料', '变更记录']) {
+        final text = find.text(label);
+        final bounds = tester.getRect(find.byType(TabBar));
+        final rect = tester.getRect(text);
+        expect(bounds.contains(rect.topLeft), isTrue);
+        expect(bounds.contains(rect.bottomRight), isTrue);
+      }
+      await tester.tap(find.text('目标与资料'));
+      await tester.pumpAndSettle();
+      expect(find.text('我的时间预算'), findsOneWidget);
+
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      await tester.pumpAndSettle();
+      final scroll = tester.widget<Scrollable>(
+        find.descendant(
+          of: find.byType(TabBar),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(axisDirectionToAxis(scroll.axisDirection), Axis.horizontal);
+      await tester.ensureVisible(find.text('变更记录'));
+      await tester.tap(find.text('变更记录'));
+      await tester.pumpAndSettle();
+      expect(find.text('最近的计划变更'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('failed request retains composer and locally added attachment', (
     tester,
@@ -92,11 +260,53 @@ void main() {
     );
     expect(repository.applies, 0);
     expect(find.text('服务暂时不可用，请重试。'), findsOneWidget);
+    expect(repository.workspace.messages, isEmpty);
     gateway.fail = false;
     await tester.tap(find.byKey(const ValueKey('agent-send')));
     await tester.pumpAndSettle();
     expect(gateway.calls, 2);
+    expect(repository.workspace.messages.map((m) => m.role), [
+      'user',
+      'assistant',
+    ]);
     expect(repository.applies, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('only committed Chinese text can be sent', (tester) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    final repository = _FakeRepository(database);
+    final gateway = _FakeGateway();
+    addTearDown(() async {
+      await repository.close();
+      await database.close();
+    });
+    await tester.pumpWidget(_host(repository, gateway));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('agent-composer'));
+    await tester.showKeyboard(field);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: "ni'hao",
+        selection: TextSelection.collapsed(offset: 6),
+        composing: TextRange(start: 0, end: 6),
+      ),
+    );
+    await tester.pump();
+    // Invoke the send action with the IME still open, before a pointer blur
+    // has a chance to commit or cancel the provisional text.
+    final send = find.byKey(const ValueKey('agent-send'));
+    tester.widget<FilledButton>(send).onPressed!();
+    expect(gateway.calls, 0);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '你好',
+        selection: TextSelection.collapsed(offset: 2),
+      ),
+    );
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(gateway.calls, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -153,6 +363,7 @@ void main() {
       tester.getRect(find.byKey(const ValueKey('agent-send'))).bottom,
       lessThanOrEqualTo(544),
     );
+    expect(_chatMascot, findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -294,8 +505,11 @@ void main() {
       expect(repository.applies, scenario == 'apply' ? 1 : 0);
       expect(result.pending == null, scenario == 'apply');
       expect(result.appliedSummary != null, scenario == 'apply');
-      expect(success, scenario != 'failure');
-      if (scenario == 'failure') expect(result.attachments, hasLength(1));
+      expect(success, isTrue);
+      if (scenario == 'failure') {
+        expect(result.attachments, hasLength(1));
+        expect(result.error, isNotNull);
+      }
     });
   }
 
@@ -343,6 +557,10 @@ void main() {
   );
 }
 
+Finder get _chatMascot => find.byWidgetPredicate(
+  (widget) => widget is CheckDSheep && widget.state == SheepState.paused,
+);
+
 final _testOwnerProvider = NotifierProvider<_TestOwner, String>(_TestOwner.new);
 
 class _TestOwner extends Notifier<String> {
@@ -388,8 +606,13 @@ class _FakeRepository extends AgentRepository {
   Future<AgentContext> buildContext() async =>
       const AgentContext(ownerId: 'owner-a', revision: 'r1', data: {});
   @override
-  Future<void> appendMessage(AgentChatMessage message) async {
-    workspace = workspace.copyWith(messages: [...workspace.messages, message]);
+  Future<void> appendTurn(
+    AgentChatMessage user,
+    AgentChatMessage assistant,
+  ) async {
+    workspace = workspace.copyWith(
+      messages: [...workspace.messages, user, assistant],
+    );
     _emit();
   }
 

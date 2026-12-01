@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'agent_school_browser_contract.dart';
 
@@ -8,10 +9,14 @@ class FallbackSchoolBrowser implements AgentSchoolBrowser {
   @override
   bool get canExtract => false;
   @override
-  String get capabilityNote => '当前平台请在浏览器自行打开教务网站，复制课表文本到下方，或返回对话添加截图/HTML文件。';
+  String get capabilityNote =>
+      '用系统浏览器在学校网站登录。请核对登录账号，再将课表网页另存为 HTML、复制课表文字或裁剪截图到这里。';
   @override
   Future<void> open(Uri url) async {
-    throw const FormatException('当前平台不支持内嵌教务浏览器，请自行打开网站后粘贴课表，或导入截图/文件。');
+    validateSchoolUrl(url.toString());
+    if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+      throw const FormatException('系统浏览器未能打开，请复制学校地址到浏览器后登录。');
+    }
   }
 
   @override

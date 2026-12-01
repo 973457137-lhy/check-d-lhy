@@ -133,6 +133,8 @@ export function createAgentHandler({config,authenticate,reserveQuota,fetcher=fet
         // Never relay a provider body: it may echo credentials or private inputs.
         if (!upstream.ok) {
           void upstream.body?.cancel().catch(() => {});
+          if ([401,403].includes(upstream.status)) fail('model_access_denied','模型服务拒绝云端凭据，请管理员检查模型权限。',502);
+          if (upstream.status===402) fail('model_balance','模型账户额度不足，请联系管理员。',502);
           fail(upstream.status===429?'model_busy':'model_unavailable',upstream.status===429?'模型服务繁忙，请稍后重试。':'模型服务暂不可用，请管理员检查配置。',upstream.status===429?429:502);
         }
         // The deadline covers response-body streaming too, not only headers.

@@ -181,17 +181,12 @@ class CheckDSurface extends StatelessWidget {
       borderRadius: resolvedRadius,
       border: Border.all(color: borderColor ?? _borderFor(level), width: 1),
     );
-    final content = AnimatedContainer(
+    final surface = AnimatedContainer(
       duration: AppMotion.duration(context, AppMotion.standard),
       curve: AppMotion.curve,
       decoration: surfaceDecoration,
       padding: padding,
-      child: CustomPaint(
-        foregroundPainter: _isGlass(level)
-            ? _GlassRimPainter(radius: resolvedRadius, color: AppColors.border)
-            : null,
-        child: child,
-      ),
+      child: child,
     );
 
     return AnimatedContainer(
@@ -210,9 +205,16 @@ class CheckDSurface extends StatelessWidget {
                   sigmaX: _blurFor(level),
                   sigmaY: _blurFor(level),
                 ),
-                child: content,
+                // Paint the highlight on the card edge, outside its content padding.
+                child: CustomPaint(
+                  foregroundPainter: _GlassRimPainter(
+                    radius: resolvedRadius,
+                    color: AppColors.border,
+                  ),
+                  child: surface,
+                ),
               )
-            : content,
+            : surface,
       ),
     );
   }

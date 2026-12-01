@@ -14,7 +14,12 @@ import '../application/agent_providers.dart';
 import '../application/agent_reminder_providers.dart';
 import '../data/agent_attachment_service.dart';
 import '../domain/agent_models.dart';
+import 'agent_composer.dart'
+    if (dart.library.js_interop) 'agent_composer_web.dart';
+import 'agent_conversation_widgets.dart';
 import 'agent_school_page.dart';
+import 'agent_workspace_panels.dart';
+import 'workbuddy_guide.dart';
 
 class AgentEntryCard extends StatelessWidget {
   const AgentEntryCard({this.compact = false, super.key});
@@ -22,24 +27,56 @@ class AgentEntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CheckDSurface(
     level: CheckDSurfaceLevel.glassSoft,
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+    padding: EdgeInsets.zero,
     child: Material(
-      color: Colors.transparent,
-      child: ListTile(
-        dense: compact,
-        visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
-        contentPadding: EdgeInsets.zero,
-        leading: Icon(
-          Icons.auto_awesome_outlined,
-          color: AppColors.primaryStrong,
-        ),
-        title: const Text(
-          '和智能体一起安排',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-        subtitle: compact ? null : const Text('聊目标、看课表，也能修改真实日程'),
-        trailing: const Icon(Icons.chevron_right_rounded),
+      type: MaterialType.transparency,
+      child: InkWell(
         onTap: () => openCheckDAgent(context),
+        borderRadius: const BorderRadius.all(AppRadius.importantCard),
+        splashFactory: NoSplash.splashFactory,
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return AppColors.primaryStrong.withValues(alpha: .15);
+          }
+          if (states.contains(WidgetState.pressed)) {
+            return AppColors.primaryStrong.withValues(alpha: .10);
+          }
+          if (states.contains(WidgetState.hovered)) {
+            return AppColors.primaryStrong.withValues(alpha: .05);
+          }
+          return Colors.transparent;
+        }),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: compact ? 4 : 9,
+          ),
+          child: Row(
+            children: [
+              AgentSheepAvatar(size: compact ? 40 : 48),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '和智能体一起安排',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (!compact)
+                      Text(
+                        '看看课表，商量接下来的安排',
+                        style: TextStyle(color: AppColors.muted),
+                      ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+            ],
+          ),
+        ),
       ),
     ),
   );
@@ -48,6 +85,11 @@ class AgentEntryCard extends StatelessWidget {
 Future<void> openCheckDAgent(BuildContext context) => Navigator.of(
   context,
 ).push<void>(checkDPageRoute<void>(builder: (_) => const AgentPage()));
+
+Future<void> openSchoolCourseImport(BuildContext context) =>
+    Navigator.of(context).push<void>(
+      checkDPageRoute<void>(builder: (_) => const AgentPage(openSchool: true)),
+    );
 
 Future<T?> _showSettledDialog<T>({
   required BuildContext context,
@@ -62,8 +104,13 @@ Future<T?> _showSettledDialog<T>({
 }
 
 class AgentPage extends ConsumerStatefulWidget {
-  const AgentPage({this.initialRequest = '', super.key});
+  const AgentPage({
+    this.initialRequest = '',
+    this.openSchool = false,
+    super.key,
+  });
   final String initialRequest;
+  final bool openSchool;
   @override
   ConsumerState<AgentPage> createState() => _AgentPageState();
 }
@@ -77,6 +124,11 @@ class _AgentPageState extends ConsumerState<AgentPage> {
   void initState() {
     super.initState();
     _composer.text = widget.initialRequest;
+    if (widget.openSchool) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _school(fromCreate: true);
+      });
+    }
   }
 
   @override
@@ -101,7 +153,13 @@ class _AgentPageState extends ConsumerState<AgentPage> {
     final local = ref.watch(agentUsesLocalGatewayProvider);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('CheckD 智能体'),
+        titleSpacing: 4,
+        centerTitle: false,
+        toolbarHeight:
+            26 +
+            MediaQuery.textScalerOf(context).scale(18) * 1.3 +
+            MediaQuery.textScalerOf(context).scale(12) * 1.3,
+        title: AgentWorkspaceTitle(local: local),
         actions: [
           IconButton(
             tooltip: '检查连接',
@@ -113,6 +171,7 @@ class _AgentPageState extends ConsumerState<AgentPage> {
           PopupMenuButton<String>(
             tooltip: '智能体选项',
             onSelected: (value) async {
+              if (value == 'workbuddy') await showWorkBuddyGuide(context);
               if (value == 'profile') {
                 await _profile(workspace.value ?? const AgentWorkspace());
               }
@@ -121,6 +180,10 @@ class _AgentPageState extends ConsumerState<AgentPage> {
               }
             },
             itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'workbuddy',
+                child: Text('WorkBuddy 专家与连接器'),
+              ),
               PopupMenuItem(value: 'profile', child: Text('作息与时间预算')),
               PopupMenuItem(value: 'clear', child: Text('清空当前账号的对话')),
             ],
@@ -148,73 +211,45 @@ class _AgentPageState extends ConsumerState<AgentPage> {
                   ],
                 ),
               ),
-              data: (value) => _view == 1
-                  ? _resources(value)
-                  : _view == 2
-                  ? _history(value)
-                  : wide
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SizedBox(
-                          width: 300,
-                          child: _resources(value, compact: true),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(child: _chat(value, interaction)),
-                      ],
-                    )
-                  : _chat(value, interaction),
+              data: (value) {
+                if (_view != 0) {
+                  return Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 760),
+                      child: _view == 1 ? _resources(value) : _history(value),
+                    ),
+                  );
+                }
+                if (wide) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: _chat(value, interaction)),
+                      const SizedBox(width: 24),
+                      SizedBox(
+                        width: constraints.maxWidth >= 1260 ? 324 : 282,
+                        child: _resources(value, compact: true),
+                      ),
+                    ],
+                  );
+                }
+                return _chat(value, interaction);
+              },
             );
             return Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1440),
+                constraints: const BoxConstraints(maxWidth: 1280),
                 child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: wide ? 24 : 12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '把想法变成可执行的安排',
-                                style: TextStyle(color: AppColors.muted),
-                              ),
-                            ),
-                            _Pill(
-                              local ? '本机联调' : '共享云端',
-                              color: AppColors.primaryStrong,
-                            ),
-                          ],
-                        ),
+                      AgentWorkspaceTabs(
+                        index: _view,
+                        onSelected: (index) => setState(() => _view = index),
                       ),
-                      SegmentedButton<int>(
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(
-                            value: 0,
-                            icon: Icon(Icons.chat_bubble_outline_rounded),
-                            label: Text('对话'),
-                          ),
-                          ButtonSegment(
-                            value: 1,
-                            icon: Icon(Icons.flag_outlined),
-                            label: Text('目标与资料'),
-                          ),
-                          ButtonSegment(
-                            value: 2,
-                            icon: Icon(Icons.history_rounded),
-                            label: Text('变更记录'),
-                          ),
-                        ],
-                        selected: {_view},
-                        onSelectionChanged: (values) =>
-                            setState(() => _view = values.first),
-                      ),
-                      const SizedBox(height: 12),
+                      SizedBox(height: wide ? 18 : 10),
                       if (interaction.connection case final connection?)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
@@ -285,84 +320,76 @@ class _AgentPageState extends ConsumerState<AgentPage> {
       Expanded(
         child: CheckDSurface(
           level: CheckDSurfaceLevel.glassSoft,
-          child: ListView(
+          child: CustomScrollView(
             controller: _scroll,
-            padding: const EdgeInsets.all(16),
-            children: [
-              if (workspace.messages.isEmpty) ...[
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                sliver: SliverList.list(
                   children: [
-                    const CheckDSheep(
-                      state: SheepState.idle,
-                      size: 74,
-                      framed: false,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '先说说，你想完成什么？',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '我会结合你的课程和已有安排。涉及修改时，先给你看清楚再执行。',
-                            style: TextStyle(
-                              color: AppColors.muted,
-                              height: 1.5,
-                            ),
-                          ),
-                        ],
+                    if (workspace.messages.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: AgentWelcome(onSuggestion: _fillSuggestion),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _suggestion('根据课表安排本周学习'),
-                    _suggestion('总结本周的真实进度'),
-                    _suggestion('帮我修改一项任务'),
-                  ],
-                ),
-                const SizedBox(height: 12),
-              ],
-              for (final message in workspace.messages)
-                _MessageBubble(message: message),
-              if (workspace.notices.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                for (final notice in workspace.notices.reversed.take(3))
-                  _Notice(
-                    '${notice['message'] ?? notice['text'] ?? notice['title'] ?? ''}',
-                    icon: Icons.notifications_none_rounded,
-                    color: AppColors.accentBlue,
-                  ),
-              ],
-              if (interaction.pending case final proposal?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: _proposal(proposal, interaction),
-                ),
-              if (interaction.busy)
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                      SizedBox(width: 12),
-                      Expanded(child: Text('正在核对资料与安排…')),
+                    for (final message in workspace.messages)
+                      AgentConversationMessage(message: message),
+                    if (workspace.notices.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      for (final notice in workspace.notices.reversed.take(3))
+                        _Notice(
+                          '${notice['message'] ?? notice['text'] ?? notice['title'] ?? ''}',
+                          icon: Icons.notifications_none_rounded,
+                          color: AppColors.accentBlue,
+                        ),
                     ],
-                  ),
+                    if (interaction.pending case final proposal?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: _proposal(proposal, interaction),
+                      ),
+                    if (interaction.busy)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            SizedBox(width: 12),
+                            Expanded(child: Text('正在核对资料与安排…')),
+                          ],
+                        ),
+                      ),
+                  ],
                 ),
+              ),
+              if (MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                  MediaQuery.sizeOf(context).height >= 430)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Align(
+                    alignment: Alignment.bottomRight,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 16, 8),
+                      child: IgnorePointer(
+                        child: ExcludeSemantics(
+                          child: CheckDSheep(
+                            state: SheepState.paused,
+                            size: MediaQuery.sizeOf(context).width < 600
+                                ? 64
+                                : 86,
+                            framed: false,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                const SliverToBoxAdapter(child: SizedBox(height: 12)),
             ],
           ),
         ),
@@ -372,13 +399,12 @@ class _AgentPageState extends ConsumerState<AgentPage> {
     ],
   );
 
-  Widget _suggestion(String text) => ActionChip(
-    label: Text(text),
-    onPressed: () {
-      _composer.text = text;
-      _composer.selection = TextSelection.collapsed(offset: text.length);
-    },
-  );
+  void _fillSuggestion(String text) {
+    _composer.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
 
   Widget _composerPanel(AgentInteractionState interaction) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
@@ -422,63 +448,105 @@ class _AgentPageState extends ConsumerState<AgentPage> {
             ),
             const SizedBox(height: 8),
           ],
-          TextField(
-            key: const ValueKey('agent-composer'),
-            controller: _composer,
-            enabled: !interaction.busy,
-            minLines: 1,
-            maxLines: 4,
-            maxLength: 12000,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-              labelText: '想安排、查询或修改什么？',
-              hintText: '例如：今晚临时有事，把未完成的学习往后调整',
-              counterText: '',
-              border: OutlineInputBorder(),
+          platformAgentComposer(
+            TextField(
+              key: const ValueKey('agent-composer'),
+              controller: _composer,
+              enabled: !interaction.busy,
+              minLines: 1,
+              maxLines: 4,
+              maxLength: 12000,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: '想安排、查询或修改什么？',
+                hintText: '例如：今晚临时有事，把未完成的学习往后调整',
+                counterText: '',
+                border: OutlineInputBorder(),
+              ),
             ),
           ),
           const SizedBox(height: 6),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
-            runSpacing: 2,
-            children: [
-              IconButton(
-                tooltip: '添加附件',
-                onPressed: interaction.busy || _readingAttachment
-                    ? null
-                    : _pickAttachments,
-                icon: _readingAttachment
-                    ? const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.attach_file_rounded),
-              ),
-              IconButton(
-                tooltip: '导入教务网页',
-                onPressed: interaction.busy ? null : _school,
-                icon: const Icon(Icons.language_rounded),
-              ),
-              TextButton.icon(
-                onPressed: interaction.busy ? null : _busyPeriod,
-                icon: const Icon(Icons.event_busy_outlined, size: 18),
-                label: const Text('临时有事'),
-              ),
-              TextButton.icon(
-                onPressed: interaction.busy ? null : _feedback,
-                icon: const Icon(Icons.edit_note_rounded, size: 19),
-                label: const Text('反馈进度'),
-              ),
-              FilledButton.icon(
-                key: const ValueKey('agent-send'),
-                onPressed: interaction.busy || _readingAttachment
-                    ? null
-                    : _send,
-                icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-                label: const Text('发送'),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+              final compact = constraints.maxWidth < 480 * scale;
+              return Row(
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        IconButton(
+                          tooltip: '添加附件',
+                          onPressed: interaction.busy || _readingAttachment
+                              ? null
+                              : _pickAttachments,
+                          icon: _readingAttachment
+                              ? const SizedBox.square(
+                                  dimension: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.attach_file_rounded),
+                        ),
+                        if (compact)
+                          IconButton(
+                            tooltip: '一键导入教务课表',
+                            onPressed: interaction.busy ? null : _school,
+                            icon: const Icon(Icons.calendar_month_outlined),
+                          )
+                        else
+                          TextButton.icon(
+                            onPressed: interaction.busy ? null : _school,
+                            icon: const Icon(
+                              Icons.calendar_month_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('导入课表'),
+                          ),
+                        if (compact)
+                          IconButton(
+                            tooltip: '临时有事',
+                            onPressed: interaction.busy ? null : _busyPeriod,
+                            icon: const Icon(Icons.event_busy_outlined),
+                          )
+                        else
+                          TextButton.icon(
+                            onPressed: interaction.busy ? null : _busyPeriod,
+                            icon: const Icon(
+                              Icons.event_busy_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('临时有事'),
+                          ),
+                        if (compact)
+                          IconButton(
+                            tooltip: '反馈进度',
+                            onPressed: interaction.busy ? null : _feedback,
+                            icon: const Icon(Icons.edit_note_rounded),
+                          )
+                        else
+                          TextButton.icon(
+                            onPressed: interaction.busy ? null : _feedback,
+                            icon: const Icon(Icons.edit_note_rounded, size: 19),
+                            label: const Text('反馈进度'),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  FilledButton.icon(
+                    key: const ValueKey('agent-send'),
+                    onPressed: interaction.busy || _readingAttachment
+                        ? null
+                        : _send,
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                    label: const Text('发送'),
+                  ),
+                ],
+              );
+            },
           ),
           if (interaction.attachments.isNotEmpty)
             Text(
@@ -558,58 +626,23 @@ class _AgentPageState extends ConsumerState<AgentPage> {
     AgentWorkspace workspace, {
     bool compact = false,
   }) => ListView(
+    key: PageStorageKey(compact ? 'agent-resources-side' : 'agent-resources'),
     padding: EdgeInsets.only(
       bottom: 24,
-      left: compact ? 0 : 4,
-      right: compact ? 0 : 4,
+      left: compact ? 0 : 2,
+      right: compact ? 0 : 2,
     ),
     children: [
-      _section(
-        '我的时间预算',
-        action: TextButton(
-          onPressed: () => _profile(workspace),
-          child: const Text('编辑'),
-        ),
+      AgentTimeBudget(
+        share: (workspace.profile['learningShare'] as num? ?? .2).toDouble(),
+        sleepStart: _time(workspace.profile['sleepStartMinute'] as int? ?? 0),
+        sleepEnd: _time(workspace.profile['sleepEndMinute'] as int? ?? 450),
+        livingMinutes: workspace.profile['livingMinutesPerDay'] as int? ?? 180,
+        confirmedFrom: workspace.profile['confirmedFrom'] as String?,
+        confirmedThrough: workspace.profile['confirmedThrough'] as String?,
+        onEdit: () => _profile(workspace),
       ),
-      CheckDSurface(
-        level: CheckDSurfaceLevel.glassSoft,
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '所有目标共用 ${((workspace.profile['learningShare'] as num? ?? .2) * 100).round()}% 闲暇时间',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              '闲暇时间会先扣除课程、睡眠、生活预留和临时占用；未知课时长度会先询问。',
-              style: TextStyle(fontSize: 12, height: 1.5),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '睡眠 ${_time(workspace.profile['sleepStartMinute'] as int? ?? 0)}—${_time(workspace.profile['sleepEndMinute'] as int? ?? 450)}\n每日生活预留 ${workspace.profile['livingMinutesPerDay'] ?? 180} 分钟',
-              style: TextStyle(color: AppColors.muted, height: 1.6),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              workspace.profile['confirmedThrough'] == null
-                  ? '课表覆盖范围尚未确认，排程前请补充。'
-                  : '已确认课表：${workspace.profile['confirmedFrom']} 至 ${workspace.profile['confirmedThrough']}',
-              style: TextStyle(
-                color: workspace.profile['confirmedThrough'] == null
-                    ? AppColors.orange
-                    : AppColors.primaryStrong,
-              ),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 14),
-      _ReminderCapability(
-        enabled: workspace.profile['remindersEnabled'] == true,
-      ),
-      const SizedBox(height: 14),
+      const SizedBox(height: 12),
       _section(
         '目标与规划',
         action: TextButton.icon(
@@ -622,7 +655,7 @@ class _AgentPageState extends ConsumerState<AgentPage> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Text(
-            '可以从一个目标开始。长期、月度和周期安排会随实际进展更新。',
+            '还没有目标。添加后可以在这里查看计划和学习资料。',
             style: TextStyle(color: AppColors.muted, height: 1.5),
           ),
         ),
@@ -693,9 +726,9 @@ class _AgentPageState extends ConsumerState<AgentPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              '未反馈不等于没学习。自报反馈与计时、完成记录会分别看待。',
-              style: TextStyle(height: 1.5),
+            Text(
+              '结合这周的计时、打卡和反馈，回顾进度。',
+              style: TextStyle(color: AppColors.ink, height: 1.5),
             ),
             const SizedBox(height: 10),
             OutlinedButton.icon(
@@ -712,6 +745,10 @@ class _AgentPageState extends ConsumerState<AgentPage> {
             ),
           ],
         ),
+      ),
+      const SizedBox(height: 12),
+      _ReminderCapability(
+        enabled: workspace.profile['remindersEnabled'] == true,
       ),
       if (workspace.taskLinks.any(
         (link) => (link['needsScheduling'] ?? link['unscheduled']) == true,
@@ -800,17 +837,20 @@ class _AgentPageState extends ConsumerState<AgentPage> {
   );
 
   Future<void> _send() async {
+    if (!_composer.value.composing.isCollapsed) return;
     final original = _composer.text;
     if (await ref.read(agentInteractionProvider.notifier).send(original)) {
       if (!mounted) return;
       if (_composer.text == original) _composer.clear();
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scroll.hasClients) {
+        if (!mounted || !_scroll.hasClients) return;
+        final end = _scroll.position.maxScrollExtent;
+        if (MediaQuery.of(context).disableAnimations) {
+          _scroll.jumpTo(end);
+        } else {
           _scroll.animateTo(
-            _scroll.position.maxScrollExtent,
-            duration: MediaQuery.of(context).disableAnimations
-                ? Duration.zero
-                : const Duration(milliseconds: 200),
+            end,
+            duration: const Duration(milliseconds: 200),
             curve: Curves.easeOut,
           );
         }
@@ -847,13 +887,23 @@ class _AgentPageState extends ConsumerState<AgentPage> {
     }
   }
 
-  Future<void> _school() async {
+  Future<void> _school({bool fromCreate = false}) async {
     final owner = ref.read(agentOwnerProvider);
     final attachment = await Navigator.of(context).push<AgentAttachment>(
       checkDPageRoute<AgentAttachment>(builder: (_) => const AgentSchoolPage()),
     );
-    if (attachment != null && _stillOwner(owner)) {
+    if (!mounted || !_stillOwner(owner)) return;
+    if (attachment == null) {
+      if (fromCreate && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop();
+      }
+    } else {
       ref.read(agentInteractionProvider.notifier).addAttachments([attachment]);
+      if (_composer.text.trim().isEmpty) {
+        _fillSuggestion(
+          '请识别这份教务课表，核对已有课程，预览要写入日历的课程和上课时间。缺少学期日期、周次或节次时间时请先问我。',
+        );
+      }
     }
   }
 
@@ -1466,63 +1516,40 @@ class _ReminderCapability extends ConsumerWidget {
       NotificationPermissionState.unsupported => '当前环境未验证系统定时通知，使用前台提示。',
       _ => '正在检查系统通知能力。',
     };
-    return CheckDSurface(
-      level: CheckDSurfaceLevel.glassSoft,
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            enabled ? '学习提醒已开启' : '学习提醒未开启',
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 7),
-          Text(
-            '$status\n打开 App 时按北京时间检查，关闭 App 后不会由云端发送提醒。',
-            style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5),
-          ),
-          if (permission == NotificationPermissionState.denied)
-            TextButton(
-              onPressed: () async {
-                try {
-                  await ref
-                      .read(notificationServiceProvider)
-                      .requestPermissions();
-                } on Object {
-                  /* The capability text stays accurate if unavailable. */
-                }
-                ref.invalidate(agentReminderPermissionProvider);
-              },
-              child: const Text('申请系统通知权限'),
-            ),
-        ],
+    return ExpansionTile(
+      key: const PageStorageKey('agent-reminder-capability'),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+      childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+      shape: const Border(),
+      collapsedShape: const Border(),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      leading: Icon(Icons.notifications_none_rounded, color: AppColors.ink),
+      title: Text(
+        enabled ? '学习提醒已开启' : '学习提醒未开启',
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
+      children: [
+        Text(
+          '$status\n打开 App 时按北京时间检查，关闭 App 后不会由云端发送提醒。',
+          style: TextStyle(fontSize: 13, color: AppColors.ink, height: 1.5),
+        ),
+        if (permission == NotificationPermissionState.denied)
+          TextButton(
+            onPressed: () async {
+              try {
+                await ref
+                    .read(notificationServiceProvider)
+                    .requestPermissions();
+              } on Object {
+                /* The capability text stays accurate if unavailable. */
+              }
+              ref.invalidate(agentReminderPermissionProvider);
+            },
+            child: const Text('申请系统通知权限'),
+          ),
+      ],
     );
   }
-}
-
-class _Pill extends StatelessWidget {
-  const _Pill(this.text, {required this.color});
-  final String text;
-  final Color color;
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: .1),
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    ),
-  );
 }
 
 class _Notice extends StatelessWidget {
@@ -1544,47 +1571,6 @@ class _Notice extends StatelessWidget {
       ],
     ),
   );
-}
-
-class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message});
-  final AgentChatMessage message;
-  @override
-  Widget build(BuildContext context) {
-    final user = message.role == 'user';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Align(
-        alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-        child: FractionallySizedBox(
-          widthFactor: .94,
-          child: CheckDSurface(
-            level: user ? CheckDSurfaceLevel.raised : CheckDSurfaceLevel.plain,
-            color: user ? AppColors.primary.withValues(alpha: .08) : null,
-            padding: const EdgeInsets.all(13),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  user ? '你' : 'CheckD 智能体',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
-                    color: AppColors.primaryStrong,
-                  ),
-                ),
-                const SizedBox(height: 7),
-                SelectableText(
-                  message.text,
-                  style: TextStyle(color: AppColors.ink, height: 1.6),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _OperationPreview extends StatelessWidget {

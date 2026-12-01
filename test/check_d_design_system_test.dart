@@ -124,6 +124,7 @@ void main() {
               CheckDSurface(child: Text('普通内容')),
               CheckDSurface(
                 level: CheckDSurfaceLevel.glassFloating,
+                padding: EdgeInsets.all(16),
                 child: Text('悬浮状态'),
               ),
             ],
@@ -135,6 +136,14 @@ void main() {
     expect(find.byType(BackdropFilter), findsOneWidget);
     expect(find.text('普通内容'), findsOneWidget);
     expect(find.text('悬浮状态'), findsOneWidget);
+    final glass = find.byType(BackdropFilter);
+    final rim = find.descendant(
+      of: glass,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.foregroundPainter != null,
+      ),
+    );
+    expect(tester.getRect(rim), tester.getRect(glass));
   });
 
   testWidgets('surface hierarchy keeps blur limited to three glass levels', (

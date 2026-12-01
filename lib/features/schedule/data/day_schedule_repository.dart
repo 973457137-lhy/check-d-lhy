@@ -54,14 +54,57 @@ class DayScheduleRepository {
     return rows.map(_toOverride).toList();
   }
 
+  Future<List<DailyItemOverride>> loadCourseOverrides(
+    DateTime from,
+    DateTime through,
+  ) async {
+    final rows =
+        await (_database.select(_database.dailyItemOverrideRecords)..where(
+              (row) =>
+                  row.userId.equals(_userId) &
+                  row.itemType.equals(DayItemType.course.name) &
+                  row.localDate.isBetweenValues(
+                    localDateKey(from),
+                    localDateKey(through),
+                  ) &
+                  row.deletedAt.isNull(),
+            ))
+            .get();
+    return rows.map(_toOverride).toList();
+  }
+
   Future<String> saveDailyOverride(
     DailyItemOverrideDraft draft, {
     String? overrideId,
-  }) async {
+  }) => _database.transaction(() async {
     _validateOverride(draft);
     final now = DateTime.now().toUtc();
-    final id = overrideId ?? _uuid.v4();
     final localDate = localDateKey(draft.localDate);
+    final existing =
+        await (_database.select(_database.dailyItemOverrideRecords)..where(
+              (row) =>
+                  row.userId.equals(_userId) &
+                  row.itemType.equals(draft.itemType.name) &
+                  row.itemId.equals(draft.itemId) &
+                  row.localDate.equals(localDate),
+            ))
+            .getSingleOrNull();
+    if (overrideId != null && existing?.id != overrideId) {
+      final occupied = await (_database.select(
+        _database.dailyItemOverrideRecords,
+      )..where((row) => row.id.equals(overrideId))).getSingleOrNull();
+      if (occupied != null || existing != null)
+        throw StateError('单日安排已变更，请刷新后重试');
+    }
+    // The cloud also has a unique owner/type/item/date constraint. Two
+    // offline clients creating the same exception should upsert the same id.
+    final id =
+        existing?.id ??
+        overrideId ??
+        _uuid.v5(
+          Namespace.url.value,
+          'checkd:override:$_userId:${draft.itemType.name}:${draft.itemId}:$localDate',
+        );
     await _database
         .into(_database.dailyItemOverrideRecords)
         .insertOnConflictUpdate(
@@ -78,7 +121,8 @@ class DayScheduleRepository {
             targetDurationSeconds: Value(draft.targetDurationSeconds),
             temporaryClassroom: Value(_clean(draft.temporaryClassroom)),
             notes: Value(_clean(draft.notes)),
-            createdAt: now,
+            deletedAt: const Value(null),
+            createdAt: existing?.createdAt ?? now,
             updatedAt: now,
           ),
         );
@@ -103,7 +147,7 @@ class DayScheduleRepository {
       userId: _userId,
     );
     return id;
-  }
+  });
 
   Stream<List<ReminderRule>> watchReminderRules({
     DayItemType? ownerType,

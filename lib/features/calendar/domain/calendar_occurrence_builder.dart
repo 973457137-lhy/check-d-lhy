@@ -136,9 +136,16 @@ List<CalendarOccurrence> buildCourseOccurrencesForDate({
       continue;
     }
     final course = courses
-        .where((item) => item.id == override.itemId)
+        .where(
+          (item) =>
+              item.id == override.itemId ||
+              item.rules.any((rule) => rule.id == override.itemId),
+        )
         .firstOrNull;
     if (course == null) continue;
+    final rule = course.rules
+        .where((rule) => rule.id == override.itemId)
+        .firstOrNull;
     result.add(
       CalendarOccurrence(
         id: 'course-extra:${override.id}',
@@ -158,6 +165,7 @@ List<CalendarOccurrence> buildCourseOccurrencesForDate({
             override.notes!.trim(),
         ].join(' · '),
         course: course,
+        courseRule: rule,
         classroom: override.temporaryClassroom ?? course.classroom,
         courseTiming: CourseOccurrenceTiming.single(
           startMinute: override.plannedStartMinute!,
@@ -188,7 +196,16 @@ List<CalendarOccurrence> buildCourseOccurrencesForDate({
           )) {
         continue;
       }
-      final override = overrideById[rule.id] ?? overrideById[course.id];
+      final ruleOverride = overrideById[rule.id];
+      // A rule-keyed make-up lesson occupies the destination slot. The
+      // course-keyed form is an additional lesson independent of the rules.
+      if (ruleOverride?.action == DayOverrideAction.extraCourse) continue;
+      final courseOverride = overrideById[course.id];
+      final override =
+          ruleOverride ??
+          (courseOverride?.action == DayOverrideAction.extraCourse
+              ? null
+              : courseOverride);
       if (override?.action == DayOverrideAction.skip) continue;
 
       var timing = CourseOccurrenceTiming.single(

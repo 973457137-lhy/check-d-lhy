@@ -1,21 +1,24 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:webview_flutter/webview_flutter.dart' as mobile;
-import 'package:webview_windows/webview_windows.dart' as windows;
 
 import 'agent_school_browser_contract.dart';
 import 'agent_school_browser_fallback.dart';
 
 AgentSchoolBrowser createSchoolBrowser() => switch (defaultTargetPlatform) {
-  TargetPlatform.windows => _WindowsSchoolBrowser(),
-  TargetPlatform.android || TargetPlatform.iOS => _MobileSchoolBrowser(),
+  TargetPlatform.android ||
+  TargetPlatform.iOS ||
+  TargetPlatform.macOS => _WebKitOrAndroidSchoolBrowser(),
   _ => FallbackSchoolBrowser(),
 };
 
-class _MobileSchoolBrowser implements AgentSchoolBrowser {
+class _WebKitOrAndroidSchoolBrowser implements AgentSchoolBrowser {
+  static Future<void> _closing = Future<void>.value();
   mobile.WebViewController? _controller;
+  final _host = ValueNotifier<String?>(null);
   bool _disposed = false;
   @override
   bool get canExtract => true;
@@ -26,10 +29,17 @@ class _MobileSchoolBrowser implements AgentSchoolBrowser {
   Future<void> open(Uri url) async {
     validateSchoolUrl(url.toString());
     if (_disposed) return;
+    await _closing;
+    if (_disposed) return;
     final controller = _controller ??= mobile.WebViewController();
+    await _clearSiteData(controller);
+    if (_disposed) return;
     await controller.setJavaScriptMode(mobile.JavaScriptMode.unrestricted);
     await controller.setNavigationDelegate(
       mobile.NavigationDelegate(
+        onUrlChange: (change) {
+          if (!_disposed) _host.value = Uri.tryParse(change.url ?? '')?.host;
+        },
         onNavigationRequest: (request) {
           if (!request.isMainFrame) return mobile.NavigationDecision.navigate;
           try {
@@ -41,13 +51,42 @@ class _MobileSchoolBrowser implements AgentSchoolBrowser {
         },
       ),
     );
-    if (!_disposed) await controller.loadRequest(url);
+    if (!_disposed) {
+      _host.value = url.host;
+      await controller.loadRequest(url);
+    }
   }
 
   @override
   Widget buildView() => _controller == null
       ? const SizedBox.shrink()
-      : mobile.WebViewWidget(controller: _controller!);
+      : Column(
+          children: [
+            ValueListenableBuilder<String?>(
+              valueListenable: _host,
+              builder: (context, host, _) => Padding(
+                padding: const EdgeInsets.all(6),
+                child: Text('当前网站　${host ?? ''}', maxLines: 2),
+              ),
+            ),
+            Expanded(child: mobile.WebViewWidget(controller: _controller!)),
+          ],
+        );
+
+  static Future<void> _clearSiteData(
+    mobile.WebViewController controller,
+  ) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      await mobile.WebViewCookieManager().clearCookies();
+      await controller.clearLocalStorage();
+      await controller.clearCache();
+    } else {
+      await const MethodChannel(
+        'check_d/school_browser',
+      ).invokeMethod<void>('clearSiteData');
+    }
+  }
+
   @override
   Future<Object?> extract() async {
     final controller = _controller;
@@ -61,87 +100,15 @@ class _MobileSchoolBrowser implements AgentSchoolBrowser {
   @override
   void dispose() {
     _disposed = true;
+    _host.dispose();
     final controller = _controller;
     if (controller != null) {
-      unawaited(controller.loadHtmlString('').catchError((_) {}));
+      // A new session waits for the previous one, then clears again before
+      // accepting credentials. The store belongs to this app's WebView.
+      _closing = controller
+          .loadHtmlString('')
+          .then((_) => _clearSiteData(controller))
+          .catchError((_) {});
     }
-  }
-}
-
-class _WindowsSchoolBrowser implements AgentSchoolBrowser {
-  windows.WebviewController? _controller;
-  StreamSubscription<String>? _navigation;
-  bool _disposed = false;
-  String? _currentUrl;
-  @override
-  bool get canExtract => true;
-  @override
-  String get capabilityNote =>
-      'Windows需要WebView2运行库。请在内嵌网页自行登录并打开课表，再点击提取；若学校要求弹窗或不显示表格，请改用导出文件/截图。';
-  @override
-  Future<void> open(Uri url) async {
-    validateSchoolUrl(url.toString());
-    if (_disposed) return;
-    if (_controller == null) {
-      if (await windows.WebviewController.getWebViewVersion() == null) {
-        throw const FormatException(
-          '未检测到WebView2运行库。请在浏览器打开教务网站，复制课表到下方或导出文件。',
-        );
-      }
-      if (_disposed) return;
-      final controller = windows.WebviewController();
-      _controller = controller;
-      await controller.initialize();
-      if (_disposed) return;
-      await controller.setPopupWindowPolicy(
-        windows.WebviewPopupWindowPolicy.deny,
-      );
-      _navigation = controller.url.listen((value) {
-        _currentUrl = value;
-        if (value == 'about:blank') return;
-        try {
-          validateSchoolUrl(value);
-        } catch (_) {
-          // This plugin exposes URL-change events rather than a pre-navigation
-          // delegate. Stop unsafe redirects; extraction also rechecks location.
-          unawaited(
-            controller
-                .stop()
-                .then((_) => controller.loadUrl('about:blank'))
-                .catchError((_) {}),
-          );
-        }
-      });
-    }
-    if (!_disposed) {
-      _currentUrl = url.toString();
-      await _controller!.loadUrl(url.toString());
-    }
-  }
-
-  @override
-  Widget buildView() => _controller?.value.isInitialized != true
-      ? const SizedBox.shrink()
-      : windows.Webview(
-          _controller!,
-          permissionRequested: (_, _, _) =>
-              windows.WebviewPermissionDecision.deny,
-        );
-  @override
-  Future<Object?> extract() async {
-    final controller = _controller;
-    if (controller?.value.isInitialized != true || _disposed) {
-      throw const FormatException('请先打开课表网页。');
-    }
-    validateSchoolUrl(_currentUrl ?? '');
-    return controller!.executeScript(agentSchoolExtractionScript);
-  }
-
-  @override
-  void dispose() {
-    _disposed = true;
-    unawaited(_navigation?.cancel());
-    final controller = _controller;
-    if (controller != null) unawaited(controller.dispose().catchError((_) {}));
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/utils/app_time.dart';
+import '../../agent/presentation/agent_page.dart';
 import '../application/course_providers.dart';
 import '../domain/course_models.dart';
 import '../../profile/application/reminder_defaults_providers.dart';
@@ -124,6 +125,14 @@ class _CourseFormPageState extends ConsumerState<CourseFormPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.initialCourse == null ? '添加课程' : '编辑课程'),
+        actions: [
+          if (widget.initialCourse == null)
+            TextButton.icon(
+              onPressed: () => openSchoolCourseImport(context),
+              icon: const Icon(Icons.calendar_month_outlined, size: 17),
+              label: const Text('一键导入'),
+            ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 36),

@@ -10,7 +10,7 @@ class _WebSchoolBrowser implements AgentSchoolBrowser {
   bool get canExtract => false;
   @override
   String get capabilityNote =>
-      '网页版会在独立标签页打开教务网站。浏览器的跨域隔离不允许CheckD读取登录页，请复制课表文本到下方，或返回对话添加截图/HTML文件。';
+      '网页版会在独立标签页打开教务网站。登录并打开课表后，回到本页粘贴课表文字，或点击「选择课表截图或 HTML 文件」。';
   @override
   Future<void> open(Uri url) async {
     validateSchoolUrl(url.toString());

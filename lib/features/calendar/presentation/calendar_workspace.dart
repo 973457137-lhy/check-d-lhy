@@ -1515,6 +1515,8 @@ class _CourseOccurrenceOverrideSheetState
         localDate: widget.item.date,
         action: _cancel
             ? DayOverrideAction.skip
+            : widget.item.id.startsWith('course-extra:')
+            ? DayOverrideAction.extraCourse
             : DayOverrideAction.courseChange,
         plannedStartMinute: _cancel ? null : _start,
         plannedEndMinute: _cancel ? null : _end,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
+import '../../data/school_timetable_text.dart';
 
 /// The school page has no CheckD JavaScript channel and cannot call app tools.
 /// Only a user-initiated, read-only extraction returns table text to the page.
@@ -48,17 +49,19 @@ Uri validateSchoolUrl(String value) {
       throw const FormatException('网页未返回可读课表。请进入课表页后重试，或使用截图/文件导入。');
     }
   }
-  if (decoded is! Map || decoded['text'] is! String) {
+  if (decoded is! Map || decoded['tables'] is! List) {
     throw const FormatException('网页未返回可读课表。请使用截图、课表文件或粘贴文本。');
   }
-  final text = (decoded['text'] as String).trim();
-  if (text.isEmpty) {
-    throw const FormatException('当前页没有可见的表格课表。Canvas、图片或跨域框架课表请截图或导出文件后添加。');
-  }
-  return (
-    text: text.length > 60000 ? text.substring(0, 60000) : text,
-    truncated: decoded['truncated'] == true || text.length > 60000,
+  final preview = timetableFromTables(
+    decoded['tables'] as List,
+    truncated: decoded['truncated'] == true,
   );
+  if (preview.text.isEmpty) {
+    throw const FormatException(
+      '没有找到含课程和时间列或星期表头的课表。请打开本学期的课表页，或使用截图、导出文件或粘贴课表文字。',
+    );
+  }
+  return preview;
 }
 
 /// Runs only when the user presses “提取当前课表”. It does not read accounts,
@@ -66,7 +69,7 @@ Uri validateSchoolUrl(String value) {
 /// page body. No script from the school page is executed inside CheckD.
 const agentSchoolExtractionScript = r'''
 (() => {
-  if (location.protocol !== 'https:') return JSON.stringify({text: ''});
+  if (location.protocol !== 'https:') return JSON.stringify({tables: []});
   const visible = e => {
     const s = getComputedStyle(e);
     return !e.hidden && e.getAttribute('aria-hidden') !== 'true' &&
@@ -91,6 +94,7 @@ const agentSchoolExtractionScript = r'''
       !e.parentElement?.closest('table,[role="grid"],[role="table"]'));
   const sections = [];
   let truncated = tables.length > 20;
+  let remaining = 60000;
   for (const table of tables.slice(0, 20)) {
     const rows = [...table.querySelectorAll('tr,[role="row"]')].filter(visible);
     if (rows.length > 400) truncated = true;
@@ -99,12 +103,19 @@ const agentSchoolExtractionScript = r'''
       if (row.querySelector(controls) || row.closest('form')) continue;
       const cells = [...row.querySelectorAll('th,td,[role="cell"],[role="gridcell"],[role="columnheader"],[role="rowheader"]')];
       if (cells.length > 32) truncated = true;
-      const line = cells.slice(0, 32).map(clean).filter(Boolean).join('\t');
-      if (line) lines.push(line);
+      const line = cells.slice(0, 32).map(cell => {
+        const text = clean(cell);
+        if (text.length > remaining) truncated = true;
+        const value = text.slice(0, remaining);
+        remaining -= value.length;
+        return {text: value, colspan: cell.colSpan || 1, rowspan: cell.rowSpan || 1};
+      });
+      lines.push(line);
+      if (!remaining) { truncated = true; break; }
     }
-    if (lines.length) sections.push(lines.join('\n'));
+    if (lines.length) sections.push(lines);
+    if (!remaining) break;
   }
-  const text = sections.join('\n\n');
-  return JSON.stringify({text: text.slice(0, 60000), truncated: truncated || text.length > 60000});
+  return JSON.stringify({tables: sections, truncated});
 })()
 ''';

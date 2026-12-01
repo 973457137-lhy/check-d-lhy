@@ -4,27 +4,79 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:check_d/core/database/app_database.dart';
+import 'package:check_d/core/sync/sync_queue_service.dart';
+import 'package:check_d/features/calendar/domain/calendar_occurrence_builder.dart';
+import 'package:check_d/features/courses/data/course_repository.dart';
 import 'package:check_d/features/agent/data/agent_gateway.dart';
+import 'package:check_d/features/agent/application/school_course_extraction.dart';
 import 'package:check_d/features/agent/data/agent_repository.dart';
 import 'package:check_d/features/agent/domain/agent_models.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+Future<LocalAgentGateway> _liveGateway() async {
+  final runtime =
+      jsonDecode(
+            await File(
+              Platform.environment['CHECKD_TEST_RUNTIME_FILE'] ??
+                  '${Platform.environment['USERPROFILE'] ?? Platform.environment['HOME']}/.codex/tmp/checkd-agent-runtime.json',
+            ).readAsString(),
+          )
+          as Map;
+  return LocalAgentGateway(
+    endpoint: Uri.parse(runtime['endpoint'] as String),
+    token: runtime['token'] as String,
+  );
+}
+
 void main() {
+  test(
+    'reviewed timetable from the model appears in the calendar only after confirmation',
+    () async {
+      final gateway = await _liveGateway();
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      const owner = 'timetable-test';
+      final agent = AgentRepository(database: db, userId: owner);
+      final term = mondayOfWeek(DateTime.now()).add(const Duration(days: 7));
+      String day(DateTime t) => t.toIso8601String().split('T').first;
+      final extraction = SchoolCourseExtraction(
+        repository: agent,
+        gateway: gateway,
+      );
+      final proposal = await extraction.recognize(
+        AgentAttachment(
+          name: '教务课表',
+          kind: '教务课表',
+          text:
+              '学期自 ${day(term)} 至 ${day(term.add(const Duration(days: 27)))}，首日为第一周周一。课程：大学物理；每周星期一，09:00–10:00，教室 A203，所有四周均上课。',
+        ),
+      );
+      expect(proposal.operations.map((op) => op.action), ['create_course']);
+      expect(await db.select(db.courseRecords).get(), isEmpty);
+      await extraction.confirm(proposal);
+      final courses = await CourseRepository(
+        database: db,
+        syncQueue: SyncQueueService(db),
+        userId: owner,
+      ).loadCourses();
+      final occurrence = buildCalendarOccurrencesForDate(
+        date: term,
+        courses: courses,
+        tasks: [],
+        overrides: [],
+      ).single;
+      expect(occurrence.title, '大学物理');
+      expect(occurrence.startMinute, 540);
+      expect(occurrence.endMinute, 600);
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   test(
     'live model proposal → preview → confirm → update → archive → safe undo',
     () async {
-      final runtime =
-          jsonDecode(
-                await File(
-                  '${Platform.environment['USERPROFILE'] ?? Platform.environment['HOME']}/.codex/tmp/checkd-agent-runtime.json',
-                ).readAsString(),
-              )
-              as Map;
-      final gateway = LocalAgentGateway(
-        endpoint: Uri.parse(runtime['endpoint'] as String),
-        token: runtime['token'] as String,
-      );
+      final gateway = await _liveGateway();
       final database = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(database.close);
       final agent = AgentRepository(
